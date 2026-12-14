@@ -11,7 +11,13 @@
 
 const LoadingScreen = () => {
   return (
-    <s-stack alignItems="center" justifyContent="center" gap="base" padding="large-500">
+    <s-stack
+      alignItems="center"
+      justifyContent="center"
+      gap="base"
+      // Polaris accepts only px or %, not "100vh". So we pass the screen height in px.
+      minBlockSize={`${window.innerHeight}px`}
+    >
       <s-spinner accessibilityLabel="Loading app" size="large" />
       <s-text color="subdued">Loading…</s-text>
     </s-stack>

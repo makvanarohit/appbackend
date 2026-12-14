@@ -58,6 +58,12 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           secure: false,
         },
+        // Staff routes (phases F2 to F4). Added now so the proxy is ready.
+        '/internal': {
+          target: env.VITE_BACKEND_URL || 'http://localhost:3000',
+          changeOrigin: true,
+          secure: false,
+        },
         '/auth': {
           target: env.VITE_BACKEND_URL || 'http://localhost:3000',
           changeOrigin: true,

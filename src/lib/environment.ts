@@ -1,27 +1,22 @@
 // ============================================
-// Embedding detection
+// Where is the app running?
 //
-// Two ways this resolves to standalone mode:
+// EMBEDDED = inside Shopify admin. Shopify always adds ?host=... to the address.
+// We decide ONCE, when the page loads. Moving around inside the app (React Router)
+// drops ?host=, so asking again later would give a wrong answer.
 //
-// 1. Explicit: `npm run dev:local` sets VITE_FORCE_STANDALONE=true
-//    (via .env.standalone) — this is the reliable one to reach for
-//    during local development.
-// 2. Automatic fallback: Shopify always appends a `host` query
-//    parameter when it loads your app inside the admin iframe —
-//    the standard signal every Shopify app template uses to detect
-//    embedding. If it's missing (e.g. you opened the dev server URL
-//    directly in a browser tab), that's treated as standalone too.
-//
-// Either way, window.shopify / App Bridge won't be available — see
-// STANDALONE_MODE_README.md for how everything downstream of this
-// function branches on it, and how to remove standalone mode
-// entirely if you don't want it.
+// Outside Shopify admin (NOT embedded) the app shows the staff screens (/staff/...)
+// and, after "Open as merchant", the support session. Everyone else sees a
+// "Please open this app from Shopify admin" screen. See src/NonEmbeddedApp.tsx.
 // ============================================
 
-// Decided ONCE when the page loads. In-app navigation drops the ?host= query string,
-// so checking it on every call would flip the app to standalone after the first click.
-const embedded =
-  import.meta.env.VITE_FORCE_STANDALONE !== 'true' &&
-  new URLSearchParams(window.location.search).has('host');
+const embedded = new URLSearchParams(window.location.search).has('host');
 
 export const isEmbedded = (): boolean => embedded;
+
+// VITE_ENABLE_STAFF_PANEL
+//   "true"  -> outside Shopify admin the staff screens and the support session work.
+//   other   -> outside Shopify admin the app ONLY shows "Please open this app from Shopify admin".
+// Set it on purpose for every build. The backend still checks every call, so this switch
+// is only about what the page shows.
+export const isStaffPanelEnabled = (): boolean => import.meta.env.VITE_ENABLE_STAFF_PANEL === 'true';

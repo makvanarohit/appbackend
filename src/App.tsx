@@ -1,33 +1,35 @@
 // ============================================
-// Root App Component
-//
-// No PolarisProvider here — Polaris web components
-// need no context/i18n setup. They work as soon as
-// the polaris.js CDN script (index.html) has loaded.
+// App
+// The first decision (README section 3): is the app inside Shopify Admin?
+//   yes -> the merchant app: App Bridge, then GET /api/store, then the pages.
+//   no  -> NonEmbeddedApp (staff screens, support mode, or the Blocked screen), loaded lazily
+//          so the embedded app never downloads staff or support code.
 // ============================================
 
-// ===== STANDALONE MODE: imports (see STANDALONE_MODE_README.md) =====
-// To remove standalone mode entirely: delete this import, delete the
-// `if (!isEmbedded())` block below, and delete src/lib/environment.ts,
-// src/StandaloneApp.tsx, and everything else STANDALONE_MODE_README.md
-// lists.
-import { isEmbedded } from '@/lib/environment';
-import StandaloneApp from '@/StandaloneApp';
-// ===== END STANDALONE MODE: imports =====
-
+import { lazy, Suspense } from 'react';
 import AppBridgeProvider from '@/providers/AppBridgeProvider';
+import StoreProvider from '@/providers/StoreProvider';
 import AppRouter from '@/router/AppRouter';
+import LoadingScreen from '@/components/LoadingScreen';
+import { isEmbedded } from '@/lib/environment';
+
+const NonEmbeddedApp = lazy(() => import('@/NonEmbeddedApp'));
 
 const App = () => {
-  // ===== STANDALONE MODE: branch =====
   if (!isEmbedded()) {
-    return <StandaloneApp />;
+    return (
+      <Suspense fallback={<LoadingScreen />}>
+        <NonEmbeddedApp />
+      </Suspense>
+    );
   }
-  // ===== END STANDALONE MODE: branch =====
 
   return (
     <AppBridgeProvider>
-      <AppRouter />
+      {/* GET /api/store runs first. The pages are shown only after it works. */}
+      <StoreProvider>
+        <AppRouter />
+      </StoreProvider>
     </AppBridgeProvider>
   );
 };
