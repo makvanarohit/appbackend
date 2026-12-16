@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { z } from 'zod';
 import { shopify } from '../config/shopify';
 import { recordWebhook } from '../services/webhook.service';
 import { enqueueWebhookEvent } from '../queues/webhook.queue';
@@ -25,13 +26,9 @@ export async function handleWebhook(req: Request, res: Response): Promise<void> 
         return;
     }
     // X-Shopify-Triggered-At is an RFC 3339 timestamp.
-    const triggeredAtHeader = req.get('X-Shopify-Triggered-At');
-    const parsedTriggeredAt = triggeredAtHeader ? new Date(triggeredAtHeader) : null;
-    // Invalid optional metadata must not make a valid webhook retry forever.
-    const triggeredAt = parsedTriggeredAt && !Number.isNaN(parsedTriggeredAt.getTime())
-        ? parsedTriggeredAt
-        : null;
-    // 1. Save first. If this fails we answer 500, so Shopify retries later.
+    // A missing or wrong header is not an error: the time is then unknown (null).
+    const triggeredAt = z.coerce.date().safeParse(req.get('X-Shopify-Triggered-At')).data ?? null;
+
     let eventId: number | null;
     try {
         eventId = await recordWebhook({

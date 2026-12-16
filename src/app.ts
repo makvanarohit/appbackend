@@ -8,9 +8,10 @@ import { env } from './config/env';
 import routes from './routes';
 import webhookRoutes from './routes/webhook.routes';
 import internalRoutes from './routes/internal.routes';
+import proxyRoutes from './routes/proxy.routes';
 import { errorHandler } from './middleware/error-handler';
 import { readiness } from './controllers/health.controller';
-import { apiLimiter, internalLimiter, webhookLimiter } from './middleware/rate-limit';
+import { apiLimiter, internalLimiter, proxyLimiter, webhookLimiter } from './middleware/rate-limit';
 import { internalIpAllowList, requireFrontendOrigin } from './middleware/internal-guard';
 
 export function createApp() {
@@ -71,6 +72,9 @@ export function createApp() {
     // authentication, so they live outside /api.
     app.use('/webhooks', webhookLimiter, webhookRoutes);
 
+    // Storefront (App Proxy). Checked with Shopify's signature, not with a token.
+    app.use('/proxy', proxyLimiter, cors(), proxyRoutes);
+
     // Liveness: the process is running. Never checks MySQL or Redis.
     app.get('/health', (_req, res) => {
         res.json({ status: 'ok' });
@@ -92,4 +96,3 @@ export function createApp() {
 
     return app;
 }
-

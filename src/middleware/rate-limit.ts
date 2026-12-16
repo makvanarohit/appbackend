@@ -11,6 +11,7 @@ interface LimiterOptions {
     // true = only answers with status 400 or higher are counted. Used for webhooks, so real
     // Shopify traffic (which we answer with 200) never counts against the limit.
     countOnlyFailures?: boolean;
+    keyGenerator?: (req: Request) => string; // default: the client IP
 }
 
 export function createRateLimiter(options: LimiterOptions) {
@@ -20,6 +21,7 @@ export function createRateLimiter(options: LimiterOptions) {
         standardHeaders: 'draft-7', // tells the client its limit and what is left (RateLimit headers)
         legacyHeaders: false,
         skipSuccessfulRequests: options.countOnlyFailures ?? false,
+        ...(options.keyGenerator ? { keyGenerator: options.keyGenerator } : {}),
         // express-rate-limit also adds the Retry-After header before this runs.
         handler: (_req: Request, res: Response) => {
             res.status(429).json({ error: 'Too many requests. Please try again later.' });
@@ -48,3 +50,10 @@ export const staffLoginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, l
 
 // For the public extension routes later (/proxy, /ext), make a limiter with createRateLimiter, for example:
 //   export const publicLimiter = createRateLimiter({ windowMs: 60 * 1000, limit: 120 });
+// Storefront (App Proxy) requests come from Shopify's servers, not from the customer's own IP,
+// so we count per shop. The shop is read from the signed query, after verifyAppProxy.
+export const proxyLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    limit: 600,
+    keyGenerator: (req) => (req as Request & { shopDomain?: string }).shopDomain ?? 'unknown',
+});

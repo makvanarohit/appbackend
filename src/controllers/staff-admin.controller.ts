@@ -1,6 +1,5 @@
 import type { Response } from 'express';
-import type { StaffRole, StaffUser } from '../models/staff.model';
-import { isValidUsername, normalizeUsername, USERNAME_RULE_MESSAGE } from '../models/staff.model';
+import type { StaffUser } from '../models/staff.model';
 import type { StaffRequest } from '../middleware/verify-staff';
 import {
     createStaffUser,
@@ -12,7 +11,9 @@ import {
     setStaffStatus,
     StaffUsernameTakenError,
 } from '../repositories/staff.repository';
-import { checkPasswordPolicy, hashPassword } from '../services/password.service';
+import { hashPassword } from '../services/password.service';
+import { check } from '../utils/validate';
+import { createUserBody, updateUserBody, userIdParam } from '../models/staff.schemas';
 
 // What the frontend may see about a staff user. Never the password hash or the 2FA secret.
 function toView(user: StaffUser) {
@@ -27,7 +28,6 @@ function toView(user: StaffUser) {
     };
 }
 
-const ROLES: StaffRole[] = ['support', 'admin'];
 
 // GET /internal/staff/users
 export async function listUsers(_req: StaffRequest, res: Response): Promise<void> {
@@ -38,32 +38,14 @@ export async function listUsers(_req: StaffRequest, res: Response): Promise<void
 // The admin chooses the username and the first password, and gives them to the staff member.
 // The staff member sets up 2FA at the first login.
 export async function createUser(req: StaffRequest, res: Response): Promise<void> {
-    const body = (req.body ?? {}) as { username?: unknown; password?: unknown; role?: unknown };
+    const body = check(createUserBody, req.body, res);
+    if (!body) return;
 
-    if (typeof body.username !== 'string' || !isValidUsername(normalizeUsername(body.username))) {
-        res.status(400).json({ error: `${USERNAME_RULE_MESSAGE}.` });
-        return;
-    }
-    if (typeof body.password !== 'string') {
-        res.status(400).json({ error: 'Password is required' });
-        return;
-    }
-    const passwordProblem = checkPasswordPolicy(body.password);
-    if (passwordProblem) {
-        res.status(400).json({ error: passwordProblem });
-        return;
-    }
-    if (typeof body.role !== 'string' || !ROLES.includes(body.role as StaffRole)) {
-        res.status(400).json({ error: 'Role must be "support" or "admin"' });
-        return;
-    }
-
-    const username = normalizeUsername(body.username);
     try {
         const created = await createStaffUser({
-            username,
+            username: body.username,
             passwordHash: await hashPassword(body.password),
-            role: body.role as StaffRole,
+            role: body.role,
         });
         console.log(`[staff] created username=${created.username} role=${created.role} by=${req.staff?.username}`);
         res.status(201).json({ user: toView(created) });
@@ -83,18 +65,10 @@ export async function createUser(req: StaffRequest, res: Response): Promise<void
 //   { "resetTwoFactor": true }
 // Each of them also ends all sessions of that user at once.
 export async function updateUser(req: StaffRequest, res: Response): Promise<void> {
-    const staffId = Number(req.params.id);
-    if (!Number.isSafeInteger(staffId) || staffId <= 0) {
-        res.status(400).json({ error: 'Invalid user id' });
-        return;
-    }
-
-    const body = (req.body ?? {}) as { status?: unknown; password?: unknown; resetTwoFactor?: unknown };
-    const actions = (['status', 'password', 'resetTwoFactor'] as const).filter((key) => body[key] !== undefined);
-    if (actions.length !== 1) {
-        res.status(400).json({ error: 'Send exactly one of: status, password, resetTwoFactor' });
-        return;
-    }
+    const staffId = check(userIdParam, req.params.id, res);
+    if (staffId === null) return;
+    const body = check(updateUserBody, req.body, res);
+    if (!body) return;
 
     const target = await findStaffById(staffId);
     if (!target) {
@@ -103,11 +77,7 @@ export async function updateUser(req: StaffRequest, res: Response): Promise<void
     }
     const admin = req.staff?.username;
 
-    if (actions[0] === 'status') {
-        if (body.status !== 'active' && body.status !== 'disabled') {
-            res.status(400).json({ error: 'Status must be "active" or "disabled"' });
-            return;
-        }
+    if (body.status !== undefined) {
         if (body.status === 'disabled') {
             if (staffId === req.staff?.staff_id) {
                 res.status(400).json({ error: 'You cannot disable your own account' });
@@ -127,23 +97,10 @@ export async function updateUser(req: StaffRequest, res: Response): Promise<void
             await setStaffStatus(staffId, 'active');
             console.log(`[staff] enabled username=${target.username} by=${admin}`);
         }
-    } else if (actions[0] === 'password') {
-        if (typeof body.password !== 'string') {
-            res.status(400).json({ error: 'Password must be text' });
-            return;
-        }
-        const passwordProblem = checkPasswordPolicy(body.password);
-        if (passwordProblem) {
-            res.status(400).json({ error: passwordProblem });
-            return;
-        }
+    } else if (body.password !== undefined) {
         await setPasswordHash(staffId, await hashPassword(body.password));
         console.log(`[staff] new password for username=${target.username} by=${admin}`);
     } else {
-        if (body.resetTwoFactor !== true) {
-            res.status(400).json({ error: 'resetTwoFactor must be true' });
-            return;
-        }
         await resetTotp(staffId);
         console.log(`[staff] reset 2FA for username=${target.username} by=${admin}`);
     }

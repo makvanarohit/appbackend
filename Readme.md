@@ -1,4 +1,5 @@
 # Shopify App Backend
+# npm run staff:create-admin -- --username admin 
 
 This is the backend (server) of our Shopify embedded app.
 It has 5 jobs:
@@ -32,6 +33,8 @@ The React admin app is a **separate project**. This repo has only the backend.
 15. [Staff login and support access ("Open as merchant")](#15-staff-login-and-support-access-open-as-merchant)
 16. [Postman examples (staff login and support)](#16-postman-examples-staff-login-and-support)
 17. [Things to know (staff login and support)](#17-things-to-know-staff-login-and-support)
+18. [Application-only access tokens (planned)](#18-application-only-access-tokens-planned-not-built-yet)
+19. [Delivery settings (Phase 1)](#19-delivery-settings-phase-1)
 
 ---
 
@@ -1036,6 +1039,8 @@ Found by the audit of 15 October 2026 and **not done on purpose** (they are not 
 - Check the shop query (section 7.10) in Shopify's GraphiQL with your API version once. Shopify's docs for newer versions list `plan.publicDisplayName` instead of `plan.shopifyPlus`.
 - A `typecheck` script, and replace `ts-node-dev` with `tsx` (it brings 3 high-severity warnings in `npm audit`, in dev tools only).
 
+- Application-only access tokens for background jobs (section 18).
+
 
 ---
 
@@ -1422,3 +1427,431 @@ Before you start: the shop must have the app installed (open the app once in Sho
 - The token works only on `/api`. It does not work as a staff cookie, and a staff cookie does not work as a support token.
 - Each time a staff member opens a shop, one log line is written: `[support] staff=... shop=... ip=...`. Logins, wrong passwords and staff changes write `[staff] ...` lines. There is no audit table, so these log lines are the only history. They never contain a password or a code.
 - The old standalone token is gone: the routes `GET /api/auth/standalone-token` and `POST /api/auth/standalone/revoke` do not exist, and the settings `STANDALONE_TOKEN_SECRET` and `STANDALONE_TOKEN_TTL_DAYS` are not used. The column `standalone_token_version` stays in `stores` but nothing uses it.
+
+## 18. Application-only access tokens (planned, not built yet)
+
+> **Status:** not in the code today. Build it only when you need it.
+> Based on Shopify's page "Get application-only access tokens for installed stores"
+> (https://shopify.dev/docs/apps/build/authentication-authorization/application-only-access-tokens), checked December 2026.
+> Read that page again before you build, because it can change.
+
+### 18.1 What it is
+
+Our server gets an Admin API token for a shop that **already installed the app**, without any merchant being online.
+Our server signs a short note (a "client assertion", a JWT) with a **private key**. Shopify checks it with the **public key** we added in the Dev Dashboard, and returns a token.
+
+### 18.2 When to use it
+
+Today we use offline tokens with a refresh token (section 7). Keep that. This is useful when:
+
+- a background job must run and the shop's refresh token is dead or lost,
+- we do not want to wait for the merchant to open the app again,
+- later, we want to keep fewer long-life tokens in MySQL.
+
+It does **not** install the app and does **not** replace the ID token check on `/api`.
+
+### 18.3 Rules from Shopify
+
+| Topic | Rule |
+|---|---|
+| Who can use it | An app with **public distribution**: any shop that installed it. Other apps (custom apps): only shops in their own organization |
+| Token life | Public app: up to 1 hour. Others: 24 hours. Always read `expires_in` |
+| Recommended key | **ML-DSA-65** for new keys. RS256 (3072 to 8192 bits) also works |
+| Assertion life | `exp` at most 300 seconds after `iat`. We use 60 |
+| `jti` | New random value every time, also on a retry |
+| `aud` | `https://<shop>.myshopify.com/admin/oauth/access_token` |
+| `iss` and `sub` | Our client ID |
+| Client secret | Do **not** send it in this request |
+| `scope` | Do not send it. The token has all scopes the shop granted |
+| Refresh token | There is none. Ask for a new token instead |
+
+### 18.4 What you need before building
+
+1. **Node.js 24.7 or newer** for ML-DSA-65 (section 6 says Node 20, so upgrade first). With RS256, Node 22 is enough.
+2. No new npm package. The code below uses Node's own `crypto`.
+3. Access to the app's Settings in the Dev Dashboard.
+
+### 18.5 Step 1: make the keys
+
+Save as `make-app-key.js` **outside the project folder**, then run `node make-app-key.js` once. This works on Windows too, and OpenSSL is not needed.
+
+```js
+const { generateKeyPairSync } = require('node:crypto');
+const { writeFileSync } = require('node:fs');
+
+const { publicKey, privateKey } = generateKeyPairSync('ml-dsa-65');
+
+// 'wx' = never overwrite an existing key
+writeFileSync('private.pem', privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
+
+// Paste this output into the Dev Dashboard
+console.log(JSON.stringify({ ...publicKey.export({ format: 'jwk' }), kid: 'app-only-1', use: 'sig' }, null, 2));
+```
+
+For RS256 use `generateKeyPairSync('rsa', { modulusLength: 3072 })` and also add `alg: 'RS256'` to the JSON.
+
+- Never upload, share or commit `private.pem`. Add `*.pem` to `.gitignore`.
+- On a server, keep the key in a secret manager.
+- Use a different key for staging and production.
+
+### 18.6 Step 2: add the public key
+
+Dev Dashboard → your app → **Settings** → **Credentials** → **Public keys** → **Add key**. Paste the JSON and click **Add key**.
+
+### 18.7 Step 3: settings in `.env`
+
+```text
+SHOPIFY_KEY_ID=app-only-1
+SHOPIFY_PRIVATE_KEY_PATH=/secure/folder/private.pem
+```
+
+`SHOPIFY_CLIENT_ID` is already there. These two are read only when the feature is used, so the app still starts without them.
+
+### 18.8 Step 4: add `src/services/app-only-token.service.ts`
+
+```ts
+import { createPrivateKey, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { findByShopDomain } from '../repositories/store.repository';
+
+const ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
+const SHOP_PATTERN = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
+const RENEW_EARLY_MS = 5 * 60_000;
+const MAX_ATTEMPTS = 3;
+
+interface CachedToken {
+    accessToken: string;
+    renewAt: number;
+}
+
+// Kept in memory only. Never saved in MySQL and never written to a log.
+const cache = new Map<string, CachedToken>();
+const pending = new Map<string, Promise<CachedToken>>();
+
+function required(name: string): string {
+    const value = process.env[name];
+    if (!value) throw new Error(`Missing environment variable: ${name}`);
+    return value;
+}
+
+// The signed note (client assertion). A new one for EVERY token request.
+function createAssertion(shopDomain: string): string {
+    const key: KeyObject = createPrivateKey(readFileSync(required('SHOPIFY_PRIVATE_KEY_PATH')));
+    const type: string | undefined = key.asymmetricKeyType;
+    if (type !== 'ml-dsa-65' && type !== 'rsa') throw new Error('Use an ML-DSA-65 or RSA private key');
+
+    const clientId = required('SHOPIFY_CLIENT_ID');
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+    const header = encode({ alg: type === 'rsa' ? 'RS256' : 'ML-DSA-65', kid: required('SHOPIFY_KEY_ID') });
+    const payload = encode({
+        iss: clientId,
+        sub: clientId,
+        aud: `https://${shopDomain}/admin/oauth/access_token`,
+        iat: now,
+        exp: now + 60,
+        jti: randomUUID(),
+    });
+    const data = `${header}.${payload}`;
+    // ML-DSA takes no digest name (null). RSA uses SHA-256.
+    const signature = sign(type === 'rsa' ? 'sha256' : null, Buffer.from(data), key);
+    return `${data}.${signature.toString('base64url')}`;
+}
+
+async function requestToken(shopDomain: string): Promise<CachedToken> {
+    for (let attempt = 1; ; attempt++) {
+        let response: Response | undefined;
+        let failure: unknown;
+        const body = new URLSearchParams({
+            grant_type: 'client_credentials',
+            client_id: required('SHOPIFY_CLIENT_ID'),
+            client_assertion_type: ASSERTION_TYPE,
+            client_assertion: createAssertion(shopDomain),
+        });
+
+        try {
+            response = await fetch(`https://${shopDomain}/admin/oauth/access_token`, {
+                method: 'POST',
+                headers: { Accept: 'application/json' },
+                body,
+                redirect: 'error',
+                signal: AbortSignal.timeout(10_000),
+            });
+        } catch (err) {
+            failure = err; // network problem or timeout
+        }
+
+        if (response?.ok) {
+            const json = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
+            if (typeof json.access_token !== 'string' || typeof json.expires_in !== 'number') {
+                throw new Error(`Unexpected token answer for ${shopDomain}`);
+            }
+            const lifeMs = json.expires_in * 1000;
+            return { accessToken: json.access_token, renewAt: Date.now() + Math.max(lifeMs - RENEW_EARLY_MS, lifeMs / 2) };
+        }
+
+        // A 4xx answer will fail again until we fix the cause, so only retry network and 5xx problems.
+        const canRetry = !response || response.status >= 500;
+        if (!canRetry || attempt >= MAX_ATTEMPTS) {
+            if (!response) throw failure;
+            throw new Error(`Token request for ${shopDomain} failed with HTTP ${response.status}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+    }
+}
+
+export async function getAppOnlyAccessToken(shopDomain: string): Promise<string> {
+    if (!SHOP_PATTERN.test(shopDomain)) throw new Error('Invalid shop domain');
+
+    const store = await findByShopDomain(shopDomain);
+    if (!store || !['installed', 'reinstalled'].includes(store.installation_status)) {
+        throw new Error(`The app is not installed on ${shopDomain}`);
+    }
+
+    const cached = cache.get(shopDomain);
+    if (cached && Date.now() < cached.renewAt) return cached.accessToken;
+
+    // Two calls at the same time share one request.
+    let request = pending.get(shopDomain);
+    if (!request) {
+        request = requestToken(shopDomain)
+            .then((token) => {
+                cache.set(shopDomain, token);
+                return token;
+            })
+            .finally(() => pending.delete(shopDomain));
+        pending.set(shopDomain, request);
+    }
+    return (await request).accessToken;
+}
+
+// Same shape as callAdminApi, but with an application-only token. For background work.
+export async function callAdminApiAsApp<T>(
+    shopDomain: string,
+    fn: (accessToken: string) => Promise<{ status: number; data: T }>,
+): Promise<T> {
+    let result = await fn(await getAppOnlyAccessToken(shopDomain));
+
+    if (result.status === 401) {
+        cache.delete(shopDomain);
+        result = await fn(await getAppOnlyAccessToken(shopDomain));
+    }
+    if (result.status >= 400) {
+        throw new Error(`Shopify Admin API failed for ${shopDomain} with HTTP ${result.status}`);
+    }
+    return result.data;
+}
+```
+
+What it does: only works for installed shops, signs a new note for every request, keeps the token in memory until 5 minutes before the end, retries only network and 5xx problems, and on a 401 gets a new token once.
+
+### 18.9 Step 5: use it in a background job
+
+```ts
+import { callAdminApiAsApp } from '../services/app-only-token.service';
+
+const data = await callAdminApiAsApp(shopDomain, async (accessToken) => {
+    const response = await fetch(`https://${shopDomain}/admin/api/2026-10/graphql.json`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': accessToken },
+        body: JSON.stringify({ query: '{ shop { name } }' }),
+        signal: AbortSignal.timeout(15_000),
+    });
+    return { status: response.status, data: await response.json().catch(() => null) };
+});
+```
+
+GraphQL can answer 200 and still have an `errors` field, so check it in your job. Use the same API version as the rest of the app.
+
+Start with background jobs only. Keep `callAdminApi` for normal requests.
+
+### 18.10 Change the key later (rotation)
+
+1. Make a new key with a new `kid` (for example `app-only-2`) and add its public key in the Dev Dashboard.
+2. Change `SHOPIFY_KEY_ID` and the key file on the server, then restart.
+3. Check that token requests work, then revoke the old key.
+
+If a private key leaks: do the same at once.
+
+### 18.11 Test checklist
+
+- [ ] A token comes back for your development shop.
+- [ ] An uninstalled shop is refused before any call to Shopify.
+- [ ] A wrong `SHOPIFY_KEY_ID` fails with a clear error and is not retried.
+- [ ] No token, key or assertion appears in the logs.
+- [ ] `npm run build` passes.
+
+### 18.12 Things to know
+
+- The token cache is per server process. Several copies each get their own token, which is allowed.
+- If you use TypeScript types older than your Node version, the key type check may need an update.
+
+## 19. Delivery settings (Phase 1)
+
+### 19.1 What was added (December 2026)
+
+| Item | Where |
+|---|---|
+| Migration | `database/migrations/004_create_delivery_settings.sql` (run after `001`) |
+| New package | `zod` (checks the request data) |
+| Types, checks, defaults | `src/models/delivery-settings.model.ts` |
+| SQL | `src/repositories/delivery-settings.repository.ts` |
+| Route code | `src/controllers/delivery-settings.controller.ts`, `src/routes/delivery-settings.routes.ts` |
+| Changed | `src/routes/index.ts` mounts `/api/delivery-settings` |
+
+### 19.2 Tables
+
+| Table | What it stores |
+|---|---|
+| `delivery_settings` | One row per shop: `general`, `pickup`, `local_delivery`, `shipping` (JSON) and `version` |
+| `pickup_locations` | One row per location, with its `schedule` (JSON) |
+| `order_schedules` | The customer's choice per order. Created, but not filled yet |
+
+The purpose of every JSON key is written in the migration file. Deleting a shop deletes all its rows.
+
+### 19.3 Routes
+
+All need the ID token or a support token. A `support` staff user can only read.
+
+| Route | What it does |
+|---|---|
+| `GET /api/delivery-settings` | All settings and locations. Never writes. `version: 0` means nothing is saved yet |
+| `PUT /api/delivery-settings/:section` | Saves `general`, `pickup`, `local_delivery` or `shipping`. Body: `{ "version", "data" }` with the whole section |
+| `PUT /api/delivery-settings/app` | `{ "enabled": true }`. Uses `stores.storefront_enabled` |
+| `POST /api/delivery-settings/pickup-locations` | Adds a location (at most 100) |
+| `PUT` / `DELETE /api/delivery-settings/pickup-locations/:id` | Changes or deletes a location |
+
+| Status | Meaning |
+|---|---|
+| 400 | Wrong data. `fields` lists each problem |
+| 404 | Unknown section or location |
+| 409 | The store is not set up yet |
+| 412 | Someone else saved first. Reload |
+
+### 19.4 Rules
+
+- The time picker needs the date picker.
+- An enabled local delivery or shipping method with a date picker needs open days. With a time picker, every open day needs a slot.
+- Time slots cannot overlap.
+- Missing keys in saved JSON get default values, so new settings can be added without a migration. Also add a default in the model.
+
+### 19.5 Not done yet
+
+- The API does not check that pickup locations have time slots when the time picker is on. The admin page shows a warning.
+- Orders are not saved to `order_schedules`. The order webhook keeps only the delivery date today (section 8.6), so it must also keep method, slot and location.
+- No storefront (App Proxy) route yet (section 12).
+
+### 19.6 Date calculation (December 2026)
+
+`src/services/delivery-dates.service.ts` works out the dates and time slots a customer can choose. It is pure code: no database, and it gets "now" and the shop time zone from the caller. Tests: `tests/delivery-dates.test.js`, run with `npm test`.
+
+| Rule | How it works |
+|---|---|
+| Today | The date and time in the shop's time zone (`stores.timezone`). A wrong name falls back to UTC |
+| Cut-off | If the local time is at or after `cutoffTime`, counting starts one day later |
+| Notice | The first day is today + `minNoticeDays` (+1 after the cut-off) |
+| Window | The last day is today + `bookingWindowDays` |
+| Open days | Only days in `weekdays`, and not inside a blocked range |
+| Time slots | Only when the time picker is on. On today, slots that already started are removed. A day with no slot left is not offered |
+| Date picker off | No dates are returned (the customer only chooses the method) |
+| Shipping | The first dispatch day on or after the start day (not blocked) + `transitDays` gives the first delivery day. Then the normal rules apply (courier days, blocked dates, window) |
+| ZIP or PIN | Spaces are removed and letters are made capital before the check |
+
+Blocked dates in shipping stop both a dispatch and a delivery on that day.
+
+New route (read only, for the admin and for testing):
+
+`GET /api/delivery-settings/preview?method=pickup|local_delivery|shipping&locationId=&postcode=`
+
+It returns `{ enabled, timezone, dates: [{ date, slots }], dispatchDate, served }`. For pickup, `locationId` is optional (the first active location is used). `served` is only for local delivery with a `postcode`. A method that is off returns no dates.
+
+The storefront route (App Proxy, section 12) must use the same function.
+
+Other changes in this step:
+
+- The ZIP or PIN code limit is now **3000** per shop, because the `/api` body limit is 100 kB.
+- New `"test"` script in `package.json`.
+
+### 19.7 Storefront routes (App Proxy) (December 2026)
+
+Customers in the online store reach the backend through Shopify's App Proxy. Shopify forwards
+`https://<shop>/apps/<subpath>/config` to `<APP_HOST>/proxy/config` and adds `shop`, `timestamp` and a `signature`.
+
+| Route | What it returns |
+|---|---|
+| `GET /proxy/config` | `{ enabled, timezone, methods, general, pickupLocations }` for the widget. `{ "enabled": false }` when the shop is unknown, not installed, or the app is switched off. Only active methods and active locations. No schedules |
+| `GET /proxy/availability?method=&locationId=&postcode=` | Same answer as the admin preview (section 19.6): `{ enabled, dates, dispatchDate, served }` |
+
+How it is protected:
+
+- `middleware/verify-app-proxy.ts` checks Shopify's signature: HMAC SHA-256 of all other parameters (sorted, written `name=value`, several values joined with commas, no separator between parts), signed with the client secret. The compare takes constant time.
+- The `timestamp` is signed, and a request older than 10 minutes is refused (401).
+- The shop is taken only from the signed query (`req.shopDomain`).
+- The routes are read only and return no customer data.
+- Rate limit: 600 requests a minute **per shop** (`proxyLimiter`). Per IP would not work, because the requests come from Shopify's servers.
+- `Cache-Control: no-store`, because dates depend on the time.
+
+Files: `middleware/verify-app-proxy.ts`, `controllers/proxy.controller.ts`, `routes/proxy.routes.ts`, `services/availability.service.ts` (shared with the admin preview). `app.ts` mounts `/proxy`, and `middleware/rate-limit.ts` has a new `keyGenerator` option.
+
+**Set up in Shopify** (`shopify.app.toml`, then run `shopify app deploy`):
+
+```toml
+[app_proxy]
+url = "https://<APP_HOST>/proxy"
+subpath = "delivery"
+prefix = "apps"
+```
+
+An older Shopify page says the `write_app_proxy` scope is needed. Check the current docs when you set it up.
+
+Tests: `tests/proxy.test.js` (signature rules). The signature code follows Shopify's description but was **not yet checked with a request signed by Shopify**. Test it once with a real proxy request on your development store.
+
+### 19.8 Where the widget shows (December 2026)
+
+`general.widgetPlacement` has three switches: `cartPage` (default on), `cartDrawer` and `productPage` (default off). At least one must be on.
+
+- The merchant also adds the widget to the theme in the theme editor. This setting lets the merchant switch it off on a page type without editing the theme.
+- `GET /proxy/config` already sends `general`, so the theme extension reads `general.widgetPlacement` and shows the widget only where it is on.
+- Shops saved before this change get the default values.
+- Only the cart page block is planned first. The drawer and product page blocks will use the same switches.
+
+### 19.9 Request checks with zod (December 2026)
+
+Every body, query, parameter and header that comes from outside is now checked with zod. Before, only the delivery settings used zod and the staff and support controllers had hand-written checks.
+
+| What | Where the rules are |
+|---|---|
+| Delivery settings, pickup locations | `models/delivery-settings.model.ts` |
+| Staff login, 2FA code, create user, change user, user id, open a shop | `models/staff.schemas.ts` |
+| Storefront (App Proxy) query | `controllers/proxy.controller.ts` |
+| Admin preview query | `controllers/delivery-settings.controller.ts` |
+| Webhook `X-Shopify-Triggered-At` header | `controllers/webhook.controller.ts` |
+
+Use `check(schema, value, res, summary?)` from `src/utils/validate.ts` in every new route. On a problem it sends `400` with `{ error, fields }`. `error` is the first problem, or `summary` if you pass one.
+
+The messages and status codes of the staff and support routes did not change (section 15.10). Small differences:
+
+- A change to a staff user with a wrong value and a user that does not exist now answers `400` first (before it answered `404`).
+- A wrong or missing 2FA code still counts as a wrong try (`401 Wrong code`), as before.
+
+Not converted on purpose:
+
+- `config/env.ts` (start-up settings). It has many cross rules and its messages are listed in section 6. 
+- The token code (ID token, staff cookie, support token, App Proxy signature). It is security code and uses the signature checks of its libraries.
+- The webhook payload code in `services/webhook.service.ts` and `services/order-webhook.service.ts`. It will be rewritten with zod when the order choice is saved.
+
+### 19.10 Cart widget (theme app extension) (December 2026)
+
+The widget is in the Shopify app project, in `extensions/delivery-widget/` (see its own README). It uses the two storefront routes of section 19.7 and saves the customer's choice in these **cart attributes**, which arrive in the order webhook as `note_attributes`:
+
+| Attribute | Value |
+|---|---|
+| `Delivery Method` | The method name the customer saw |
+| `_dd_method` | `pickup`, `local_delivery` or `shipping` |
+| `Delivery Date` | `YYYY-MM-DD` |
+| `Delivery Time` | `HH:MM - HH:MM` |
+| `Pickup Location` | Location name |
+| `_dd_location` | Pickup location id |
+
+The order webhook code must read `_dd_method`, `Delivery Date`, `Delivery Time` and `_dd_location` (it keeps only a date today, section 8.6) and fill `order_schedules`. A customer can change cart attributes in the browser, so check the choice again against the settings when the order is saved.

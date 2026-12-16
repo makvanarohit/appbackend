@@ -6,7 +6,8 @@ import { decryptToken, encryptToken } from './shopify-auth.service';
 // The authenticator app shows a new 6-digit code every 30 seconds.
 // Both sides work out the same code from a shared secret and the clock (RFC 6238).
 const PERIOD_SECONDS = 30;
-const ISSUER = 'DeliveryScheduler Staff';
+// const ISSUER = 'DeliveryScheduler Staff';
+const ISSUER = 'DrApp';
 
 // The number of the 30-second window we are in now.
 export function currentStep(nowMs: number = Date.now()): number {

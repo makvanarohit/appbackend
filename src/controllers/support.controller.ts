@@ -1,34 +1,21 @@
 import type { Response } from 'express';
 import type { StaffRequest } from '../middleware/verify-staff';
 import { findByShopDomain } from '../repositories/store.repository';
-import { SHOP_HOST_PATTERN } from '../services/shopify-auth.service';
+import { check } from '../utils/validate';
+import { openStoreBody } from '../models/staff.schemas';
 import { issueSupportToken } from '../services/support-token.service';
 
 // "my-store", "My-Store.myshopify.com" and "https://my-store.myshopify.com/admin" all mean the same shop.
-function cleanShopDomain(raw: string): string {
-    let value = raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
-    if (value !== '' && !value.includes('.')) value = `${value}.myshopify.com`;
-    return value;
-}
-
-const BAD_DOMAIN = 'Enter the shop domain, for example my-store.myshopify.com';
 
 // POST /internal/support/sessions   body: { shopDomain }
 // A staff member (support or admin) asks to look at one shop. The answer has a support token for that
 // shop. It ends when the staff login ends. A 'support' role can only READ, an 'admin' can also
 // change data (see verifySessionToken). "canEdit" tells the React app which one it is.
 export async function openStore(req: StaffRequest, res: Response): Promise<void> {
-    const body = (req.body ?? {}) as { shopDomain?: unknown };
-    if (typeof body.shopDomain !== 'string' || body.shopDomain.length > 255) {
-        res.status(400).json({ error: BAD_DOMAIN });
-        return;
-    }
+    const body = check(openStoreBody, req.body, res);
+    if (!body) return;
+    const shopDomain = body.shopDomain;
 
-    const shopDomain = cleanShopDomain(body.shopDomain);
-    if (!SHOP_HOST_PATTERN.test(shopDomain)) {
-        res.status(400).json({ error: BAD_DOMAIN });
-        return;
-    }
 
     // Only shops that have the app installed. A shop that never installed it has no row,
     // and an uninstalled shop has no token any more.

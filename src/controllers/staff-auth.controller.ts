@@ -22,6 +22,8 @@ import {
 } from '../services/staff-session.service';
 import { createTotpSetup, matchTotpCode } from '../services/totp.service';
 import { env } from '../config/env';
+import { check } from '../utils/validate';
+import { codeBody, LOGIN_BODY_MESSAGE, loginBody } from '../models/staff.schemas';
 
 // 5 wrong tries (password or 2FA code) lock the account for 15 minutes.
 const MAX_FAILED_TRIES = 5;
@@ -57,20 +59,15 @@ async function loadPendingStaff(req: Request, res: Response): Promise<StaffUser 
 }
 
 function readCode(req: Request): string {
-    const code = (req.body as { code?: unknown } | undefined)?.code;
-    return typeof code === 'string' ? code.trim() : '';
+    return codeBody.parse(req.body).code;
 }
 
 // POST /internal/staff/login   body: { username, password }
 // Answers { next: 'verify' | 'setup' | 'done' }:
 //   verify = ask for the 2FA code, setup = the user must set up 2FA first, done = logged in.
 export async function login(req: Request, res: Response): Promise<void> {
-    const body = (req.body ?? {}) as { username?: unknown; password?: unknown };
-    if (typeof body.username !== 'string' || typeof body.password !== 'string' ||
-        body.username === '' || body.password === '' || body.username.length > 100 || body.password.length > 256) {
-        res.status(400).json({ error: 'Username and password are required' });
-        return;
-    }
+    const body = check(loginBody, req.body, res, LOGIN_BODY_MESSAGE);
+    if (!body) return;
 
     const staff = await findStaffByUsername(normalizeUsername(body.username));
 
