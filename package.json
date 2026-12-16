@@ -14,9 +14,12 @@
     "type-check": "tsc -b"
   },
   "dependencies": {
+    "@hookform/resolvers": "^7.0.16",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router-dom": "^7.18.2"
+    "react-hook-form": "^7.93.0",
+    "react-router-dom": "^7.18.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -11,14 +11,15 @@
 // ============================================
 
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useFormFields } from '@/hooks/useFormFields';
+import { codeSchema, digitsOnly } from '@/schemas/staff';
 import { useNavigate } from 'react-router-dom';
 import { confirmTwoFactor, isLoginStepEnded, setupTwoFactor } from '@/lib/staffApi';
 import type { TwoFactorSetup } from '@/lib/staffApi';
 import { saveStaffSession } from '@/lib/staffSession';
 import { AuthCard } from '@/staff/StaffLayout';
-
-type FieldEvent = Event & { currentTarget: HTMLElementTagNameMap['s-text-field'] };
 
 const StaffSetupTwoFactor = () => {
     const navigate = useNavigate();
@@ -26,8 +27,9 @@ const StaffSetupTwoFactor = () => {
     const [attempt, setAttempt] = useState(0);
     const [setup, setSetup] = useState<TwoFactorSetup | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [code, setCode] = useState('');
-    const [isSubmitting, setIsSubmitting] = useState(false);
+    const form = useForm<{ code: string }>({ resolver: zodResolver(codeSchema), defaultValues: { code: '' } });
+    const field = useFormFields(form);
+    const { isSubmitting } = form.formState;
     const [error, setError] = useState<string | null>(null);
     const [showKey, setShowKey] = useState(false);
     const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -70,11 +72,7 @@ const StaffSetupTwoFactor = () => {
         }
     };
 
-    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        if (code.length !== 6) return;
-
-        setIsSubmitting(true);
+    const submit = form.handleSubmit(async ({ code }) => {
         setError(null);
         try {
             const answer = await confirmTwoFactor(code);
@@ -86,11 +84,9 @@ const StaffSetupTwoFactor = () => {
                 return;
             }
             setError(err instanceof Error ? err.message : 'Could not check the code');
-            setCode('');
-        } finally {
-            setIsSubmitting(false);
+            form.reset({ code: '' });
         }
-    };
+    });
 
     if (loadError) {
         return (
@@ -129,7 +125,7 @@ const StaffSetupTwoFactor = () => {
             <s-paragraph color="subdued">You only do this once. It keeps your staff account safe.</s-paragraph>
             <s-divider />
 
-            <form onSubmit={handleSubmit}>
+            <form onSubmit={(event) => void submit(event)}>
                 <s-stack gap="large">
                     {/* Step 1 */}
                     <s-stack gap="small-200">
@@ -139,7 +135,7 @@ const StaffSetupTwoFactor = () => {
                         </s-paragraph>
 
                         <s-stack alignItems="center" gap="small-200">
-                            <s-box border="base" borderRadius="base" padding="small-200" inlineSize="150px">
+                            <s-box border="base" borderRadius="base" padding="small-200" inlineSize="220px">
                                 <s-image src={setup.qrCodeDataUrl} alt="QR code for your authenticator app" inlineSize="fill" />
                             </s-box>
                             <s-button variant="tertiary" icon="key" onClick={() => setShowKey((shown) => !shown)}>
@@ -171,19 +167,9 @@ const StaffSetupTwoFactor = () => {
                     {/* Step 2 */}
                     <s-stack gap="small-200">
                         <s-heading>2. Enter the 6-digit code</s-heading>
-                        <s-text-field
-                            label="Code from your app"
-                            icon="lock"
-                            name="code"
-                            autocomplete="one-time-code"
-                            maxLength={6}
-                            value={code}
-                            error={error ?? undefined}
-                            onInput={(event: FieldEvent) =>
-                                setCode((event.currentTarget.value ?? '').replace(/\D/g, '').slice(0, 6))
-                            }
-                            disabled={isSubmitting}
-                        ></s-text-field>
+                        <s-text-field label="Code from your app" icon="lock" name="code" autocomplete="one-time-code"
+                            maxLength={6} disabled={isSubmitting} {...field('code', digitsOnly)}></s-text-field>
+                        {error && <s-banner tone="critical">{error}</s-banner>}
                     </s-stack>
 
                     <s-stack gap="small-200">
@@ -192,7 +178,6 @@ const StaffSetupTwoFactor = () => {
                             variant="primary"
                             inlineSize="fill"
                             loading={isSubmitting}
-                            disabled={code.length !== 6}
                         >
                             Confirm and log in
                         </s-button>

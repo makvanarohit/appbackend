@@ -37,6 +37,7 @@ The backend is a **separate project**. Its Readme explains every route used here
 14. [Errors and what the user sees](#14-errors-and-what-the-user-sees)
 15. [Security rules and things to know](#15-security-rules-and-things-to-know)
 16. [Build phases and checklist](#16-build-phases-and-checklist)
+17. [Delivery settings and recent changes](#17-delivery-settings-and-recent-changes-december-2026)
 
 ---
 
@@ -471,3 +472,62 @@ Test: as admin create a staff user, disable, enable, new password, 2FA reset. A 
 5. Logout in one tab stops every tab of that user.
 6. Disabling a staff user stops their open support session on the next call.
 7. `npm run type-check`, `npm run lint` and `npm run build` pass.
+
+---
+
+## 17. Delivery settings and recent changes (December 2026)
+
+### 17.1 Pages
+
+| Address | Page | What it does | How it saves |
+|---|---|---|---|
+| `/delivery/general` | General settings | App on or off, method order, default method, where to show the widget (cart page, cart drawer, product page), checkout rules, date and time format, texts, color | Save bar. The app switch saves at once |
+| `/delivery/pickup` | Store pickup | Pickup on or off, name, date and time pickers, locations and their schedules | "Save method" and "Save location" buttons |
+| `/delivery/local` | Local delivery | Delivery on or off, name, pickers, ZIP or PIN codes, schedule | "Save local delivery" button |
+| `/delivery/shipping` | Shipping | Shipping on or off, name, pickers, dispatch days, transit days, courier days | "Save shipping" button |
+
+All these pages work inside Shopify Admin and in a support session. A `support` user can only view (`useCanEdit`).
+
+### 17.2 Files
+
+| File | Job |
+|---|---|
+| `src/pages/GeneralSettings.tsx` | General settings page |
+| `src/pages/StorePickup.tsx` | Store pickup page |
+| `src/pages/LocalDelivery.tsx` | Local delivery page |
+| `src/pages/Shipping.tsx` | Shipping page |
+| `src/components/delivery/ScheduleEditor.tsx` | Weekdays, time slots, notice, cut-off, booking window, blocked dates. Used by pickup, local delivery and shipping |
+| `src/components/delivery/fields.ts` | Small helpers to read field values |
+| `src/types/deliverySettings.ts` | Types for the settings API |
+
+The menu entries are in `router/AppRouter.tsx` (Shopify Admin) and `components/StandaloneLayout.tsx` (support mode).
+
+### 17.3 Backend routes used
+
+`GET /api/delivery-settings`, `PUT /api/delivery-settings/general`, `/pickup`, `/local_delivery`, `/shipping`, `/app`, and `POST`, `PUT`, `DELETE` on `/api/delivery-settings/pickup-locations`.
+
+- `general`, `pickup`, `local_delivery` and `shipping` send `{ version, data }`. They share one version number.
+- `412` means someone else saved first. Reload the page. (`409` still means "store is not set up".)
+- `400` returns `fields`. `lib/api.ts` adds them to the error message.
+
+### 17.4 Other changes
+
+- `NonEmbeddedApp.tsx` now opens `SupportApp` when a support session exists.
+- `LoadingScreen.tsx` shows the spinner in the center of the screen.
+- `StaffLayout.tsx` and the 2FA setup screen use Polaris components and icons.
+
+### 17.5 Not done yet
+
+- A warning before leaving the pickup, local delivery or shipping page with unsaved changes.
+- The storefront widget (theme app extension).
+
+### 17.6 Form validation
+
+We use `react-hook-form` with `zod` (`@hookform/resolvers`).
+
+- Rules live in `src/schemas/delivery.ts`. Keep them the same as the backend model. The backend still checks every save.
+- Local delivery connects Polaris fields with `<Controller>`. The other pages use `useWatch` and `setValue`. Errors show in the field's `error` prop.
+- `messageIn()` in `components/delivery/fields.ts` finds the message for lists such as time slots.
+- Done: Local delivery, Store pickup, Shipping, General settings.
+- Staff screens (login, 2FA, 2FA setup, open a shop, staff list) also use it. Rules are in `src/schemas/staff.ts`. The hook `src/hooks/useFormFields.ts` connects a text field with one line: `<s-text-field {...field('username')} />`.
+- Not changed on purpose: `Settings.tsx` and `AdvancedSettings.tsx` (save bar demos from the starter template) and `StoreConnect.tsx` (old standalone page, not used).

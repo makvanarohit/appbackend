@@ -10,14 +10,17 @@
 // ============================================
 
 import { useCallback, useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useFormFields } from '@/hooks/useFormFields';
+import { newPasswordSchema, newStaffSchema } from '@/schemas/staff';
 import { createStaffUser, listStaffUsers, updateStaffUser } from '@/lib/staffApi';
 import type { StaffChange } from '@/lib/staffApi';
 import { getStaffSession } from '@/lib/staffSession';
-import type { StaffRole, StaffUser } from '@/types/store';
+import type { StaffUser } from '@/types/store';
+import type { z } from 'zod';
 
-type FieldEvent = Event & { currentTarget: HTMLElementTagNameMap['s-text-field'] };
-type PasswordEvent = Event & { currentTarget: HTMLElementTagNameMap['s-password-field'] };
+type NewStaffForm = z.infer<typeof newStaffSchema>;
 type SelectEvent = Event & { currentTarget: HTMLElementTagNameMap['s-select'] };
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : 'Something went wrong');
@@ -31,14 +34,21 @@ const StaffUsers = () => {
     const [busyId, setBusyId] = useState<number | null>(null);
 
     // Create form
-    const [newUsername, setNewUsername] = useState('');
-    const [newPassword, setNewPassword] = useState('');
-    const [newRole, setNewRole] = useState<StaffRole>('support');
-    const [isCreating, setIsCreating] = useState(false);
+    const createForm = useForm<NewStaffForm>({
+        resolver: zodResolver(newStaffSchema),
+        defaultValues: { username: '', password: '', role: 'support' },
+    });
+    const createField = useFormFields(createForm);
+    const role = useWatch({ control: createForm.control, name: 'role' });
+    const isCreating = createForm.formState.isSubmitting;
+    const passwordForm = useForm<{ password: string }>({
+        resolver: zodResolver(newPasswordSchema),
+        defaultValues: { password: '' },
+    });
+    const passwordField = useFormFields(passwordForm);
 
     // "New password" form for one user
     const [passwordFor, setPasswordFor] = useState<StaffUser | null>(null);
-    const [passwordValue, setPasswordValue] = useState('');
 
     const reload = useCallback(async () => {
         try {
@@ -64,15 +74,11 @@ const StaffUsers = () => {
         };
     }, []);
 
-    const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        setIsCreating(true);
+    const handleCreate = createForm.handleSubmit(async (values) => {
         setMessage(null);
         try {
-            const { user } = await createStaffUser({ username: newUsername.trim(), password: newPassword, role: newRole });
-            setNewUsername('');
-            setNewPassword('');
-            // Reload first, so the message never shows before the new row is in the list.
+            const { user } = await createStaffUser(values);
+            createForm.reset({ username: '', password: '', role: values.role });
             await reload();
             setMessage({
                 tone: 'success',
@@ -80,10 +86,8 @@ const StaffUsers = () => {
             });
         } catch (err) {
             setMessage({ tone: 'critical', text: errorText(err) });
-        } finally {
-            setIsCreating(false);
         }
-    };
+    });
 
     // Runs one change on one user, then shows the result and reloads the list.
     const change = async (user: StaffUser, body: StaffChange, done: string) => {
@@ -121,15 +125,14 @@ const StaffUsers = () => {
         void change(user, { resetTwoFactor: true }, `The 2FA of ${user.username} was reset.`);
     };
 
-    const handleSavePassword = async (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
+    const handleSavePassword = passwordForm.handleSubmit(async ({ password }) => {
         if (!passwordFor) return;
-        const ok = await change(passwordFor, { password: passwordValue }, `A new password was set for ${passwordFor.username}.`);
+        const ok = await change(passwordFor, { password }, `A new password was set for ${passwordFor.username}.`);
         if (ok) {
             setPasswordFor(null);
-            setPasswordValue('');
+            passwordForm.reset({ password: '' });
         }
-    };
+    });
 
     if (loadError) {
         return (
@@ -200,7 +203,7 @@ const StaffUsers = () => {
                                             disabled={busyId === user.staffId}
                                             onClick={() => {
                                                 setPasswordFor(user);
-                                                setPasswordValue('');
+                                                passwordForm.reset({ password: '' });
                                                 setMessage(null);
                                             }}
                                         >
@@ -223,18 +226,13 @@ const StaffUsers = () => {
 
             {passwordFor && (
                 <s-section heading={`New password for ${passwordFor.username}`}>
-                    <form onSubmit={handleSavePassword}>
+                    <form onSubmit={(event) => void handleSavePassword(event)}>
                         <s-stack gap="base">
                             {isMe(passwordFor) && <s-text color="subdued">This is your own account: you will be logged out.</s-text>}
-                            <s-password-field
-                                label="New password"
-                                name="newPassword"
-                                autocomplete="new-password"
-                                value={passwordValue}
-                                onInput={(event: PasswordEvent) => setPasswordValue(event.currentTarget.value ?? '')}
-                            ></s-password-field>
+                            <s-password-field label="New password" name="newPassword" autocomplete="new-password"
+                                details="At least 12 characters." {...passwordField('password')}></s-password-field>
                             <s-stack direction="inline" gap="small-200">
-                                <s-button type="submit" variant="primary" disabled={!passwordValue || busyId !== null}>
+                                <s-button type="submit" variant="primary" disabled={busyId !== null}>
                                     Save password
                                 </s-button>
                                 <s-button variant="tertiary" onClick={() => setPasswordFor(null)}>
@@ -247,32 +245,17 @@ const StaffUsers = () => {
             )}
 
             <s-section heading="Add a staff member">
-                <form onSubmit={handleCreate}>
+                <form onSubmit={(event) => void handleCreate(event)}>
                     <s-stack gap="base">
-                        <s-text-field
-                            label="Username"
-                            name="newUsername"
+                        <s-text-field label="Username" name="newUsername" disabled={isCreating}
                             details="3 to 50 characters: lowercase letters, numbers, dot, dash or underscore"
-                            value={newUsername}
-                            onInput={(event: FieldEvent) => setNewUsername(event.currentTarget.value ?? '')}
-                            disabled={isCreating}
-                        ></s-text-field>
-                        <s-password-field
-                            label="First password"
-                            name="firstPassword"
-                            autocomplete="new-password"
-                            details="At least 12 characters. Send it through a safe channel."
-                            value={newPassword}
-                            onInput={(event: PasswordEvent) => setNewPassword(event.currentTarget.value ?? '')}
-                            disabled={isCreating}
-                        ></s-password-field>
-                        <s-select
-                            label="Role"
-                            name="role"
-                            value={newRole}
-                            onChange={(event: SelectEvent) => setNewRole(event.currentTarget.value === 'admin' ? 'admin' : 'support')}
-                            disabled={isCreating}
-                        >
+                            {...createField('username')}></s-text-field>
+                        <s-password-field label="First password" name="firstPassword" autocomplete="new-password"
+                            disabled={isCreating} details="At least 12 characters. Send it through a safe channel."
+                            {...createField('password')}></s-password-field>
+                        <s-select label="Role" name="role" disabled={isCreating} value={role}
+                            onChange={(event: SelectEvent) =>
+                                createForm.setValue('role', event.currentTarget.value === 'admin' ? 'admin' : 'support')}>
                             <s-option value="support">support (can only read)</s-option>
                             <s-option value="admin">admin (can also change data and manage staff)</s-option>
                         </s-select>
@@ -281,7 +264,6 @@ const StaffUsers = () => {
                                 type="submit"
                                 variant="primary"
                                 loading={isCreating}
-                                disabled={!newUsername.trim() || !newPassword}
                             >
                                 Add
                             </s-button>

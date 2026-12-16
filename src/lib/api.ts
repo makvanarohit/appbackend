@@ -74,6 +74,13 @@ export async function readApiError(response: Response): Promise<ApiError> {
     const body: unknown = await response.json();
     if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
       backendMessage = body.error;
+      // Settings routes also send which fields are wrong.
+      if ('fields' in body && Array.isArray(body.fields)) {
+        const details = (body.fields as { field: string; message: string }[])
+          .map((f) => `${f.field}: ${f.message}`)
+          .join('; ');
+        backendMessage = `${backendMessage} (${details})`;
+      }
     }
   } catch {
     // The answer has no JSON body (for example an error page from a proxy).

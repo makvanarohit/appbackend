@@ -8,67 +8,54 @@
 // ============================================
 
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useFormFields } from '@/hooks/useFormFields';
 import { goTo } from '@/lib/navigation';
 import { openStore } from '@/lib/staffApi';
 import { saveSupportSession } from '@/lib/supportSession';
-
-type FieldEvent = Event & { currentTarget: HTMLElementTagNameMap['s-text-field'] };
+import { shopSchema } from '@/schemas/staff';
 
 const StaffOpenStore = () => {
-    const [shop, setShop] = useState('');
-    const [isSubmitting, setIsSubmitting] = useState(false);
+    const form = useForm<{ shop: string }>({ resolver: zodResolver(shopSchema), defaultValues: { shop: '' } });
+    const field = useFormFields(form);
     const [error, setError] = useState<string | null>(null);
+    const { isSubmitting } = form.formState;
 
-    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        const shopDomain = shop.trim();
-        if (!shopDomain) return;
-
-        setIsSubmitting(true);
+    const submit = form.handleSubmit(async ({ shop }) => {
         setError(null);
         try {
-            const answer = await openStore(shopDomain);
+            const answer = await openStore(shop);
             saveSupportSession({
                 token: answer.token,
                 shopDomain: answer.shopDomain,
                 expiresAt: answer.expiresAt,
                 canEdit: answer.canEdit,
             });
-            // A full page load: the app starts again and picks the support mode.
+            // A full page load, so the app starts in the support session.
             goTo('/');
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Could not open this shop');
-            setIsSubmitting(false);
         }
-    };
+    });
 
     return (
         <s-section heading="Open a shop">
-            <form onSubmit={handleSubmit}>
+            <form onSubmit={(event) => void submit(event)}>
                 <s-stack gap="base">
                     <s-paragraph>
                         Type the shop domain, for example my-store.myshopify.com. The shop opens in this tab, as the
                         merchant sees it.
                     </s-paragraph>
-
-                    <s-text-field
-                        label="Shop domain"
-                        name="shopDomain"
-                        placeholder="my-store.myshopify.com"
-                        value={shop}
-                        onInput={(event: FieldEvent) => setShop(event.currentTarget.value ?? '')}
-                        disabled={isSubmitting}
-                    ></s-text-field>
-
+                    <s-text-field label="Shop domain" name="shopDomain" placeholder="my-store.myshopify.com"
+                        disabled={isSubmitting} {...field('shop')}></s-text-field>
                     {error && (
                         <s-banner tone="critical" heading="Could not open this shop">
                             {error}
                         </s-banner>
                     )}
-
                     <s-stack direction="inline">
-                        <s-button type="submit" variant="primary" loading={isSubmitting} disabled={!shop.trim()}>
+                        <s-button type="submit" variant="primary" loading={isSubmitting}>
                             Open
                         </s-button>
                     </s-stack>

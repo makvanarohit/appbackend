@@ -10,6 +10,10 @@ interface StandaloneLayoutProps {
 
 const NAV_ITEMS = [
   { label: 'Home', path: '/', icon: 'home' },
+  { label: 'General settings', path: '/delivery/general', icon: 'delivery' },
+  { label: 'Store pickup', path: '/delivery/pickup', icon: 'store' },
+  { label: 'Local delivery', path: '/delivery/local', icon: 'location' },
+  { label: 'Shipping', path: '/delivery/shipping', icon: 'package' },
   { label: 'Settings', path: '/settings', icon: 'settings' },
 ] as const;
 

@@ -13,6 +13,10 @@ import { Routes, Route } from 'react-router-dom';
 import Home from '@/pages/Home';
 import Settings from '@/pages/Settings';
 import AdvancedSettings from '@/pages/AdvancedSettings';
+import GeneralSettings from '@/pages/GeneralSettings';
+import StorePickup from '@/pages/StorePickup';
+import LocalDelivery from '@/pages/LocalDelivery';
+import Shipping from '@/pages/Shipping';
 import NotFound from '@/pages/NotFound';
 
 const AppRoutes = () => {
@@ -20,7 +24,10 @@ const AppRoutes = () => {
     <Routes>
       {/* Main dashboard */}
       <Route path="/" element={<Home />} />
-
+      <Route path="/delivery/general" element={<GeneralSettings />} />
+      <Route path="/delivery/pickup" element={<StorePickup />} />
+      <Route path="/delivery/local" element={<LocalDelivery />} />
+      <Route path="/delivery/shipping" element={<Shipping />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/settings/advanced" element={<AdvancedSettings />} />
 

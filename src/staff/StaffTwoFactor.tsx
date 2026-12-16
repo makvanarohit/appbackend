@@ -7,25 +7,23 @@
 // ============================================
 
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate } from 'react-router-dom';
+import { useFormFields } from '@/hooks/useFormFields';
 import { isLoginStepEnded, verifyTwoFactor } from '@/lib/staffApi';
 import { saveStaffSession } from '@/lib/staffSession';
+import { codeSchema, digitsOnly } from '@/schemas/staff';
 import { AuthCard } from '@/staff/StaffLayout';
-
-type FieldEvent = Event & { currentTarget: HTMLElementTagNameMap['s-text-field'] };
 
 const StaffTwoFactor = () => {
     const navigate = useNavigate();
-    const [code, setCode] = useState('');
-    const [isSubmitting, setIsSubmitting] = useState(false);
+    const form = useForm<{ code: string }>({ resolver: zodResolver(codeSchema), defaultValues: { code: '' } });
+    const field = useFormFields(form);
     const [error, setError] = useState<string | null>(null);
+    const { isSubmitting } = form.formState;
 
-    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        if (code.length !== 6) return;
-
-        setIsSubmitting(true);
+    const submit = form.handleSubmit(async ({ code }) => {
         setError(null);
         try {
             const answer = await verifyTwoFactor(code);
@@ -37,36 +35,24 @@ const StaffTwoFactor = () => {
                 return;
             }
             setError(err instanceof Error ? err.message : 'Could not check the code');
-            setCode('');
-        } finally {
-            setIsSubmitting(false);
+            form.reset({ code: '' });
         }
-    };
+    });
 
     return (
         <AuthCard heading="Enter your code">
-            <form onSubmit={handleSubmit}>
+            <form onSubmit={(event) => void submit(event)}>
                 <s-stack gap="base">
                     <s-paragraph>Type the 6-digit code from your authenticator app.</s-paragraph>
-
-                    <s-text-field
-                        label="6-digit code"
-                        name="code"
-                        autocomplete="one-time-code"
-                        maxLength={6}
-                        value={code}
-                        onInput={(event: FieldEvent) => setCode((event.currentTarget.value ?? '').replace(/\D/g, '').slice(0, 6))}
-                        disabled={isSubmitting}
-                    ></s-text-field>
-
+                    <s-text-field label="6-digit code" name="code" autocomplete="one-time-code" maxLength={6}
+                        disabled={isSubmitting} {...field('code', digitsOnly)}></s-text-field>
                     {error && (
                         <s-banner tone="critical" heading="Could not log in">
                             {error}
                         </s-banner>
                     )}
-
                     <s-stack direction="inline" gap="small-200">
-                        <s-button type="submit" variant="primary" loading={isSubmitting} disabled={code.length !== 6}>
+                        <s-button type="submit" variant="primary" loading={isSubmitting}>
                             Continue
                         </s-button>
                         <s-button variant="tertiary" onClick={() => navigate('/staff/login')} disabled={isSubmitting}>

@@ -6,6 +6,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import fs from 'fs';
 
 export default defineConfig(({ mode }) => {
   // Load env variables based on current mode
@@ -40,12 +41,20 @@ export default defineConfig(({ mode }) => {
       // hostname, so allow it. This only affects the dev server.
       allowedHosts: true,
 
-      // HTTPS — Shopify requires HTTPS for embedded apps in dev.
-      // Vite's dev server itself stays on plain HTTP here; run it behind
-      // an HTTPS tunnel (ngrok, Cloudflare Tunnel, etc.) pointed at
-      // port 5173, and use that tunnel's URL as your app URL.
-      // If you'd rather terminate TLS locally, pass a cert/key object
-      // here instead: https: { cert: fs.readFileSync(...), key: ... }
+      // HTTPS — the Shopify admin (https) refuses to embed plain http://
+      // iframes ("This content is blocked..."), so the dev server must serve
+      // TLS itself for the no-tunnel localhost flow. Uses the mkcert cert the
+      // Shopify CLI generated and trusted (Extension/.shopify/localhost.pem,
+      // SAN: DNS:localhost). If those files are missing, fall back to plain
+      // HTTP (tunnel workflows do not need TLS here).
+      ...(fs.existsSync('../Extension/.shopify/localhost.pem')
+        ? {
+          https: {
+            key: fs.readFileSync('../Extension/.shopify/localhost-key.pem'),
+            cert: fs.readFileSync('../Extension/.shopify/localhost.pem'),
+          },
+        }
+        : {}),
 
       // ============================================
       // Proxy API calls to Express backend
@@ -60,6 +69,13 @@ export default defineConfig(({ mode }) => {
         },
         // Staff routes (phases F2 to F4). Added now so the proxy is ready.
         '/internal': {
+          target: env.VITE_BACKEND_URL || 'http://localhost:3000',
+          changeOrigin: true,
+          secure: false,
+        },
+        // App Proxy (theme extension calls the backend). Forwarded so one
+        // tunnel/host can serve the frontend, the API and the proxy.
+        '/proxy': {
           target: env.VITE_BACKEND_URL || 'http://localhost:3000',
           changeOrigin: true,
           secure: false,
