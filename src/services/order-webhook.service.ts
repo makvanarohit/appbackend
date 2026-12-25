@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { saveOrderCancelled, saveOrderChoice } from './order-choice.service';
+
 // Handles the order webhooks (orders/create, orders/updated, orders/fulfilled, orders/cancelled)
 // and the theme webhook (themes/update).
 //
@@ -8,22 +11,28 @@
 // Shopify does not promise the order of webhooks, and orders/updated fires very often.
 // When you save order data, compare `updatedAt` and ignore an event that is older than what you have.
 
-interface RawOrderAttribute {
-    name?: string;
-    value?: string;
-}
+const date = z
+    .string()
+    .nullish()
+    .catch(null)
+    .transform((value) => {
+        const parsed = value ? new Date(value) : null;
+        return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
+    });
+const text = z.string().nullish().catch(null).transform((value) => value ?? null);
 
-interface RawOrder {
-    id?: number | string;
-    name?: string | null;
-    created_at?: string | null;
-    updated_at?: string | null;
-    cancelled_at?: string | null;
-    cancel_reason?: string | null;
-    fulfillment_status?: string | null;
-    financial_status?: string | null;
-    note_attributes?: RawOrderAttribute[] | null;
-}
+// A payload we can use must have a numeric order id. The rest is optional.
+const rawOrder = z.object({
+    id: z.union([z.number(), z.string()]).transform(String).refine((id) => /^\d+$/.test(id)),
+    name: text,
+    created_at: date,
+    updated_at: date,
+    cancelled_at: date,
+    cancel_reason: text,
+    fulfillment_status: text,
+    financial_status: text,
+    note_attributes: z.array(z.object({ name: z.string().min(1), value: z.string().nullish() })).nullish().catch(null),
+});
 
 export interface OrderSummary {
     id: string;
@@ -41,35 +50,21 @@ export interface OrderSummary {
 
 export type OrderTopic = 'ORDERS_CREATE' | 'ORDERS_UPDATED' | 'ORDERS_FULFILLED' | 'ORDERS_CANCELLED';
 
-function toDate(value: string | null | undefined): Date | null {
-    if (!value) return null;
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? null : date;
-}
-
 // Returns null when the payload is not an order we can use (no id).
 export function parseOrder(payload: unknown): OrderSummary | null {
-    if (typeof payload !== 'object' || payload === null) return null;
-    const raw = payload as RawOrder;
-
-    const id = raw.id === undefined || raw.id === null ? '' : String(raw.id);
-    if (!/^\d+$/.test(id)) return null;
-
-    const attributes: Record<string, string> = {};
-    for (const attribute of raw.note_attributes ?? []) {
-        if (attribute?.name) attributes[attribute.name] = attribute.value ?? '';
-    }
-
+    const result = rawOrder.safeParse(payload);
+    if (!result.success) return null;
+    const raw = result.data;
     return {
-        id,
-        name: raw.name ?? null,
-        createdAt: toDate(raw.created_at),
-        updatedAt: toDate(raw.updated_at),
-        cancelledAt: toDate(raw.cancelled_at),
-        cancelReason: raw.cancel_reason ?? null,
-        fulfillmentStatus: raw.fulfillment_status ?? null,
-        financialStatus: raw.financial_status ?? null,
-        attributes,
+        id: raw.id,
+        name: raw.name,
+        createdAt: raw.created_at,
+        updatedAt: raw.updated_at,
+        cancelledAt: raw.cancelled_at,
+        cancelReason: raw.cancel_reason,
+        fulfillmentStatus: raw.fulfillment_status,
+        financialStatus: raw.financial_status,
+        attributes: Object.fromEntries((raw.note_attributes ?? []).map((a) => [a.name, a.value ?? ''])),
     };
 }
 
@@ -80,18 +75,23 @@ const label = (order: OrderSummary): string => `${order.name ?? 'order'} (id ${o
 
 async function onOrderCreated(shopDomain: string, order: OrderSummary): Promise<void> {
     console.log(`[orders] created: shop=${shopDomain} ${label(order)}`);
+    await saveOrderChoice('ORDERS_CREATE', shopDomain, order);
 }
 
 async function onOrderUpdated(shopDomain: string, order: OrderSummary): Promise<void> {
     console.log(`[orders] updated: shop=${shopDomain} ${label(order)} updated_at=${order.updatedAt?.toISOString() ?? 'unknown'}`);
+    await saveOrderChoice('ORDERS_UPDATED', shopDomain, order);
 }
 
 async function onOrderFulfilled(shopDomain: string, order: OrderSummary): Promise<void> {
     console.log(`[orders] fulfilled: shop=${shopDomain} ${label(order)}`);
+    await saveOrderChoice('ORDERS_FULFILLED', shopDomain, order);
 }
 
 async function onOrderCancelled(shopDomain: string, order: OrderSummary): Promise<void> {
     console.log(`[orders] cancelled: shop=${shopDomain} ${label(order)} reason=${order.cancelReason ?? 'none'}`);
+    await saveOrderChoice('ORDERS_CANCELLED', shopDomain, order);
+    await saveOrderCancelled(shopDomain, order);
 }
 
 export async function handleOrderWebhook(topic: OrderTopic, shopDomain: string, payload: unknown): Promise<void> {

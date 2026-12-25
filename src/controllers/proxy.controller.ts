@@ -29,6 +29,7 @@ export async function widgetConfig(req: ProxyRequest, res: Response): Promise<vo
             enabled: settings[method].enabled,
             datePicker: settings[method].datePicker,
             timePicker: settings[method].timePicker,
+            timeMode: settings[method].timeMode,
         }))
         // Pickup needs a place to collect from.
         .filter((m) => m.enabled && (m.method !== 'pickup' || locations.some((l) => l.isActive)));

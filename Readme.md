@@ -1843,7 +1843,7 @@ Not converted on purpose:
 
 ### 19.10 Cart widget (theme app extension) (December 2026)
 
-The widget is in the Shopify app project, in `extensions/delivery-widget/` (see its own README). It uses the two storefront routes of section 19.7 and saves the customer's choice in these **cart attributes**, which arrive in the order webhook as `note_attributes`:
+The widget is in the Shopify app project, in `extensions/delivery-widget/` (see its own README). It is written in React in `widget-ui/` and built into the extension's `assets/` folder as chunks. It uses the two storefront routes of section 19.7 and saves the customer's choice in these **cart attributes**, which arrive in the order webhook as `note_attributes`:
 
 | Attribute | Value |
 |---|---|
@@ -1855,3 +1855,106 @@ The widget is in the Shopify app project, in `extensions/delivery-widget/` (see 
 | `_dd_location` | Pickup location id |
 
 The order webhook code must read `_dd_method`, `Delivery Date`, `Delivery Time` and `_dd_location` (it keeps only a date today, section 8.6) and fill `order_schedules`. A customer can change cart attributes in the browser, so check the choice again against the settings when the order is saved.
+
+### 19.11 Saving the order choice (December 2026)
+
+When an order webhook arrives, the choice made in the cart widget is saved in `order_schedules`.
+
+| Step | What happens |
+|---|---|
+| Keep | `minimizeWebhookPayload` keeps only the six widget attributes of the order (`models/order-choice.ts`). Other note attributes are dropped. No customer data is stored |
+| Read | `parseOrder` and `parseChoice` (zod) read the order and the choice. A wrong value is ignored. An order without a delivery choice saves nothing |
+| Method | `_dd_method` is used. If it is missing, the `Delivery Method` name is matched with the method names in the settings |
+| Check | **Only for a new order** (`ORDERS_CREATE`): the method must be on, the pickup location must exist and be active, and the date and time slot must be in the list of dates the calculation (19.6) gives for **the time the order was placed**. A problem does not stop the order and is **not saved**: it goes to the server log as `delivery choice does not match the settings` |
+| Save | `upsertOrderSchedule` writes one row per order. An event older than the saved one (`order_updated_at`) changes nothing, so late and repeated webhooks are safe |
+| Cancel | `ORDERS_CANCELLED` sets `cancelled_at` |
+| Privacy | `customers/redact` deletes the saved choice of the listed orders. `shop/redact` deletes everything of the shop (cascade) |
+
+Files: `models/order-choice.ts`, `services/order-choice.service.ts`, `repositories/order-schedule.repository.ts`, changes in `services/order-webhook.service.ts` and `services/webhook.service.ts`.
+
+There is no extra migration: `order_schedules` comes from `004`.
+
+Tests: `tests/order-choice.test.js` (needs MySQL with migrations 001, 002 and 004 and the `.env` of the app; it adds rows to the database in `.env`, so use a test database). Run `npm run build` first. Add a script: `"test:db": "tsc -p tsconfig.json && node --test tests/order-choice.test.js"`.
+
+Limits:
+
+- It is not known if Shopify keeps cart attributes whose name starts with `_` in the order's `note_attributes`. The name fallback covers a missing `_dd_method`, but a missing `_dd_location` leaves a pickup order with no location. Check this on a development order.
+- The customer's ZIP or PIN code is not saved in the cart, so it cannot be checked at order time.
+- A merchant who edits the attributes of an order in Shopify admin changes the saved choice (an update event), but it is not checked again.
+- The checks use the **current** settings. A merchant who changes the settings after an order does not change old rows.
+- There is no admin page for these orders yet (Phase 2). Query `order_schedules` or build a list page.
+
+### 19.12 Order list for the admin (December 2026)
+
+`GET /api/order-schedules` lists the rows of `order_schedules` for the shop. Read only: a `support` staff user can use it.
+
+| Query | Meaning |
+|---|---|
+| `when` | `upcoming` (default: date today or later, or no date), `past`, `all`. "Today" is in the shop's time zone |
+| `method` | `pickup`, `local_delivery` or `shipping` |
+| `cancelled` | `1` to include cancelled orders (default `0`) |
+| `q` | Part of the order name, for example `1001`. `%` and `_` are plain text |
+| `page` | Starts at 1. 25 rows a page |
+
+The answer is `{ items, total, page, pageSize, shopDomain }`. Upcoming orders are sorted by date and time (oldest first), past orders newest first, and orders without a date last.
+
+Files: `controllers/order-schedules.controller.ts`, `routes/order-schedules.routes.ts`, `listOrderSchedules` in `repositories/order-schedule.repository.ts`. `routes/index.ts` mounts it at `/order-schedules`.
+
+### 19.13 Time mode and slot order limit (December 2026)
+
+Each method (pickup, local delivery, shipping) with the time picker on has a **time mode** (`timeMode`):
+
+| Mode | What the customer picks | Settings |
+|---|---|---|
+| `slot` (default) | A fixed range, for example 10:00 - 13:00 | `timeSlots` per weekday: `[start, end]` or `[start, end, order limit]` |
+| `time` | An exact time, for example 10:30 | `timeSlots` are the **open hours**. `timeStepMinutes` (5 to 240, default 30) is the gap. The closing time is not offered |
+
+- **Order limit** (slot mode only): the third value of a slot. A slot is not offered when the number of orders already booked in it reaches the limit. Cancelled orders do not count. Pickup counts per location. A day with no free slot is not offered.
+- Data from before this change works: a slot with two values has no limit, a missing `timeMode` is `slot`, a missing `timeStepMinutes` is 30.
+- `computeAvailability` gets `timeMode` and `booked` (a map `"YYYY-MM-DD|HH:MM|HH:MM"` -> count from `bookedCounts` in `order-schedule.repository.ts`). Each date in the answer has `slots` (slot mode) and `times` (time mode). `/proxy/config` sends `timeMode` for each method.
+- The cart attribute `Delivery Time` is `HH:MM - HH:MM` (slot) or `HH:MM` (exact time). `order_schedules.slot_end` is `NULL` for an exact time.
+- The order check (19.11) uses the same rules. An order over the limit is still saved, and a warning goes to the log. Orders that already hold a place count, including orders that were over the limit.
+
+Limits:
+
+- The limit is **not a reservation**. A slot is shown as free until orders are placed, so two customers with the same slot in their carts can both order it. The second order is saved, and only the log shows the problem.
+- The limit is per slot. There is no limit per day yet.
+- In time mode there is no limit per time.
+
+### 19.14 Shopify app configuration (December 2026)
+
+The full `shopify.app.toml` is in the Shopify app project (`delivery-widget-app/`, see its README). It sets:
+
+| Part | Value |
+|---|---|
+| Scopes | `read_orders`, `read_themes` (managed installation, `use_legacy_install_flow = false`) |
+| Webhooks | `app/uninstalled`, `shop/update`, `themes/update`, the three privacy topics, and `orders/create`, `orders/updated`, `orders/fulfilled`, `orders/cancelled` with `include_fields` (`id`, `name`, `created_at`, `updated_at`, `cancelled_at`, `cancel_reason`, `fulfillment_status`, `financial_status`, `note_attributes`) |
+| Webhook and proxy address | The **backend**: `https://<APP_HOST>/webhooks` and `https://<APP_HOST>/proxy` (full addresses, because `application_url` is the frontend) |
+| App proxy | `prefix = "apps"`, `subpath = "delivery"` |
+| API version | `2026-07`. Keep it the same as `ApiVersion` in `src/config/shopify.ts` |
+
+This replaces the `line_items` and `admin_graphql_api_id` fields in the example of section 8.6: the backend does not use them.
+
+### 19.15 Widget texts (December 2026)
+
+`general.texts` has six more texts, so the whole widget can be written in the shop's own words: `pickupLocationLabel` ("Pickup location"), `chooseLocation` ("Choose a location"), `zipLabel` ("ZIP or PIN code"), `loading` ("Loading…"), `noDates` ("No dates are available right now.") and `loadError` ("Could not load dates. Please try again."). They cannot be empty. A shop saved before this change gets the defaults when it is read, and a save without these keys (an old client) also gets them.
+
+`/proxy/config` sends them with the rest of `general`. The widget has no fixed English left except the names of the cart attributes and the checkout button of the theme. Each shop has one set of texts, so for a store in several languages the merchant writes the texts in the main language. Texts per customer language are not built.
+
+### 19.16 Which order attributes are kept (December 2026)
+
+- **In Shopify the order keeps every attribute** the cart had (a gift note, data of other apps). The backend never changes the order.
+- **Our stored copy of the webhook** (`webhook_events.payload`) keeps only the six attributes of the widget: `Delivery Method`, `_dd_method`, `Delivery Date`, `Delivery Time`, `Pickup Location`, `_dd_location` (`pickChoiceAttributes` in `models/order-choice.ts`). All other attributes are dropped on purpose, because they can hold anything a customer typed. The saved copy is wiped after the event is handled.
+- The rule of the first version still works as a fallback (`legacyDeliveryDate` in `models/order-choice.ts`): if the order has no `Delivery Date` of the widget, but another attribute has a name that looks like "delivery date" (any case or word order) and a value like `2026-12-18`, it is kept under the standard name `Delivery Date`. Nothing else is kept. This only changes our stored copy, never the order in Shopify.
+- **Cart side:** the widget keeps the other cart attributes when it saves (see the extension README). Empty values for the widget's own attributes are accepted and ignored by the backend.
+
+### 19.17 Order limit per day (December 2026)
+
+Every schedule (a pickup location, local delivery, shipping) has `dailyOrderLimit`: the most orders for one day, all slots together. `null` (the default) means no limit.
+
+- A day that reached its limit is not offered, in the widget (`/proxy/availability`) and in the admin preview. Other days stay.
+- Orders are counted by the chosen date in `order_schedules` (`dailyCounts` in `order-schedule.repository.ts`): cancelled orders do not count. Pickup counts per location. Local delivery and shipping count per method. For shipping the date is the delivery date.
+- The count is read only when a limit is set. It works together with the slot limit: a slot can be full, or the whole day can be full.
+- The order check (19.11) uses the same rule, and counts the other orders of that day without this one. An order for a full day is still saved, and a warning goes to the log.
+- Data from before works: a schedule without the key has no limit. The key is `.default(null)` in the model, and location schedules are filled in when they are read.
+- Limits: like the slot limit, it is **not a reservation**. Two customers with the same last place in their carts can both order it. No new migration.

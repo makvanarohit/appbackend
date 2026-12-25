@@ -10,6 +10,11 @@ export interface AvailabilityInput {
     method: MethodName;
     datePicker: boolean;
     timePicker: boolean;
+    timeMode?: 'slot' | 'time'; // default: slot
+    // Orders already booked: "YYYY-MM-DD|HH:MM|HH:MM" -> number. Used for slot order limits.
+    booked?: Map<string, number>;
+    // Orders already booked for each day: "YYYY-MM-DD" -> number. Used for the order limit per day.
+    dailyBooked?: Map<string, number>;
     schedule: ScheduleInput;
     now: Date;
     timezone: string | null;
@@ -17,7 +22,8 @@ export interface AvailabilityInput {
 
 export interface AvailableDate {
     date: string;
-    slots: [string, string][]; // empty when the time picker is off
+    slots: [string, string][]; // slot mode (empty when the time picker is off)
+    times: string[]; // time mode: the times the customer can pick
 }
 
 export interface Availability {
@@ -27,6 +33,19 @@ export interface Availability {
 
 // ---------- dates without time zone problems (everything is UTC midnight) ----------
 const toUtc = (date: string) => new Date(`${date}T00:00:00Z`);
+// Order limits: the key of a booked slot.
+export const bookedKey = (date: string, start: string, end: string): string => `${date}|${start}|${end}`;
+
+const minutes = (hhmm: string): number => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+const hhmm = (total: number): string => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+
+// 09:00 to 12:00 every 30 minutes: 09:00 09:30 ... 11:30 (the closing time is not offered).
+export function timesIn(from: string, to: string, step: number): string[] {
+    const result: string[] = [];
+    for (let m = minutes(from); m < minutes(to); m += Math.max(step, 1)) result.push(hhmm(m));
+    return result;
+}
+
 export const addDays = (date: string, days: number): string =>
     new Date(toUtc(date).getTime() + days * 86_400_000).toISOString().slice(0, 10);
 export const weekdayOf = (date: string): number => toUtc(date).getUTCDay();
@@ -90,16 +109,31 @@ export function computeAvailability(input: AvailabilityInput): Availability {
     for (let day = earliest; day <= lastDate; day = addDays(day, 1)) {
         const weekday = weekdayOf(day);
         if (!schedule.weekdays.includes(weekday) || isBlocked(day, schedule.blockedDates)) continue;
+        // A day that reached its order limit is not offered.
+        if (schedule.dailyOrderLimit != null && (input.dailyBooked?.get(day) ?? 0) >= schedule.dailyOrderLimit) continue;
 
         let slots: [string, string][] = [];
+        let times: string[] = [];
         if (input.timePicker) {
-            slots = [...(schedule.timeSlots[String(weekday) as keyof Schedule['timeSlots']] ?? [])]
-                // Today: a slot that has already started cannot be chosen.
-                .filter(([from]) => day !== today || from > local.time)
-                .sort((a, b) => a[0].localeCompare(b[0]));
-            if (slots.length === 0) continue; // no slot left, so the day cannot be chosen
+            const windows = [...(schedule.timeSlots[String(weekday) as keyof Schedule['timeSlots']] ?? [])];
+            if (input.timeMode === 'time') {
+                const step = schedule.timeStepMinutes ?? 30;
+                times = [...new Set(windows.flatMap(([from, to]) => timesIn(from, to, step)))]
+                    // Today: a time that has already passed cannot be chosen.
+                    .filter((t) => day !== today || t > local.time)
+                    .sort();
+                if (times.length === 0) continue;
+            } else {
+                slots = windows
+                    .filter(([from]) => day !== today || from > local.time)
+                    // A full slot is not offered.
+                    .filter(([from, to, max]) => max == null || (input.booked?.get(bookedKey(day, from, to)) ?? 0) < max)
+                    .map(([from, to]): [string, string] => [from, to])
+                    .sort((a, b) => a[0].localeCompare(b[0]));
+                if (slots.length === 0) continue; // no slot left, so the day cannot be chosen
+            }
         }
-        dates.push({ date: day, slots });
+        dates.push({ date: day, slots, times });
     }
     return { dates, dispatchDate };
 }

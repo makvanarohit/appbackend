@@ -32,7 +32,7 @@ test('time slots: slots that already started are removed today', () => {
         method: 'pickup', datePicker: true, timePicker: true, now: at('2026-12-16T04:30:00Z'),
         timezone: 'Asia/Kolkata', schedule: { ...base, weekdays: [3], timeSlots: slots }
     });
-    assert.deepStrictEqual(r.dates[0], { date: '2026-12-16', slots: [['15:00', '18:00']] });
+    assert.deepStrictEqual(r.dates[0], { date: '2026-12-16', slots: [['15:00', '18:00']], times: [] });
     assert.strictEqual(r.dates[1].slots.length, 2); // next Wednesday
 });
 test('a day with no slot cannot be chosen; date picker off gives no dates', () => {
@@ -66,4 +66,46 @@ test('shipping: no dispatch day gives no dates; blocked dispatch day is skipped'
 test('postcodes', () => {
     assert.ok(isPostcodeServed(['380001'], ' 380 001 '));
     assert.ok(!isPostcodeServed(['380001'], '380002'));
+});
+
+const withSlots = (timeSlots, extra = {}) => computeAvailability({
+    method: 'pickup', datePicker: true, timePicker: true, now: at('2026-12-16T04:30:00Z'), timezone: 'Asia/Kolkata',
+    schedule: { ...base, weekdays: [3], timeSlots, bookingWindowDays: 8 }, ...extra
+});
+
+test('slot order limit: a full slot is not offered, other slots stay', () => {
+    const slots = { 3: [['11:00', '13:00', 2], ['15:00', '18:00', null], ['19:00', '20:00']] };
+    const booked = new Map([['2026-12-16|11:00|13:00', 2], ['2026-12-23|11:00|13:00', 1]]);
+    const r = withSlots(slots, { booked });
+    assert.deepStrictEqual(r.dates[0].slots, [['15:00', '18:00'], ['19:00', '20:00']]); // today: the 11:00 slot is full
+    assert.strictEqual(r.dates[1].slots.length, 3); // next Wednesday: 1 of 2 booked, still open
+});
+test('slot order limit: a day with every slot full is not offered', () => {
+    const r = withSlots({ 3: [['15:00', '18:00', 1]] }, { booked: new Map([['2026-12-16|15:00|18:00', 1]]) });
+    assert.strictEqual(r.dates[0].date, '2026-12-23');
+});
+test('exact time mode: a time every 30 minutes inside the open hours', () => {
+    const r = withSlots({ 3: [['09:00', '11:00'], ['14:00', '15:00']] }, { timeMode: 'time' });
+    assert.deepStrictEqual(r.dates[0].slots, []);
+    assert.deepStrictEqual(r.dates[0].times, ['10:30', '14:00', '14:30']); // it is 10:00 now, so 09:00 to 10:00 have passed
+});
+test('exact time mode: step and no past times today', () => {
+    const r = computeAvailability({
+        method: 'pickup', datePicker: true, timePicker: true, timeMode: 'time', now: at('2026-12-16T04:30:00Z'), timezone: 'Asia/Kolkata',
+        schedule: { ...base, weekdays: [3], timeStepMinutes: 60, bookingWindowDays: 8, timeSlots: { 3: [['09:00', '13:00']] } }
+    });
+    assert.deepStrictEqual(r.dates[0].times, ['11:00', '12:00']); // now is 10:00 local
+    assert.deepStrictEqual(r.dates[1].times, ['09:00', '10:00', '11:00', '12:00']);
+});
+
+test('order limit per day: a full day is not offered, other days stay, no limit means unlimited', () => {
+    const run = (limit, dailyBooked) => computeAvailability({
+        method: 'local_delivery', datePicker: true, timePicker: false, now: at('2026-12-16T04:30:00Z'), timezone: 'Asia/Kolkata',
+        schedule: { ...base, weekdays: [3, 4], bookingWindowDays: 8, dailyOrderLimit: limit }, dailyBooked
+    }).dates.map((d) => d.date);
+    const booked = new Map([['2026-12-16', 3], ['2026-12-17', 2]]);
+    assert.deepStrictEqual(run(3, booked), ['2026-12-17', '2026-12-23', '2026-12-24']); // Wed 16 has 3 of 3
+    assert.deepStrictEqual(run(2, booked), ['2026-12-23', '2026-12-24']);             // Wed 16 and Thu 17 are full
+    assert.deepStrictEqual(run(null, booked), ['2026-12-16', '2026-12-17', '2026-12-23', '2026-12-24']);
+    assert.deepStrictEqual(run(undefined, booked), ['2026-12-16', '2026-12-17', '2026-12-23', '2026-12-24']); // an old schedule without the setting
 });

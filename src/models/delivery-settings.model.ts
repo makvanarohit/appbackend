@@ -9,7 +9,11 @@ const weekdays = z
     .refine((days) => new Set(days).size === days.length, 'A weekday is repeated');
 const method = z.enum(['pickup', 'local_delivery', 'shipping']);
 
-const slot = z.tuple([time, time]).refine(([start, end]) => end > start, 'Slot end must be after start');
+// [from, to] or [from, to, order limit]. No limit (or null) means unlimited.
+const limit = z.number().int().min(1).max(10000).nullable();
+const slot = z
+    .union([z.tuple([time, time]), z.tuple([time, time, limit])])
+    .refine(([start, end]) => end > start, 'Slot end must be after start');
 const daySlots = z
     .array(slot)
     .max(24)
@@ -27,7 +31,11 @@ export const scheduleSchema = z.strictObject({
     minNoticeDays: z.number().int().min(0).max(365),
     cutoffTime: time.nullable(),
     bookingWindowDays: z.number().int().min(1).max(365),
+    // The most orders for one day (all slots together). null = no limit. A full day is not offered.
+    dailyOrderLimit: z.number().int().min(1).max(100000).nullable().default(null),
     weekdays,
+    // Slot mode: the slots. Time mode: the open hours (the customer picks a time inside them).
+    timeStepMinutes: z.number().int().min(5).max(240).default(30),
     timeSlots: z.partialRecord(z.enum(['0', '1', '2', '3', '4', '5', '6']), daySlots),
     blockedDates: z.array(blockedDate).max(200),
 });
@@ -43,6 +51,8 @@ const switches = {
     displayName: z.string().trim().min(1).max(60),
     datePicker: z.boolean(),
     timePicker: z.boolean(),
+    // slot = fixed ranges (can have an order limit). time = an exact time, every few minutes.
+    timeMode: z.enum(['slot', 'time']).default('slot'),
 };
 const timeNeedsDate = (m: { datePicker: boolean; timePicker: boolean }) => m.datePicker || !m.timePicker;
 const TIME_NEEDS_DATE = { message: 'Time picker needs the date picker', path: ['timePicker'] };
@@ -91,6 +101,13 @@ export const sectionSchemas = {
             helpText: z.string().max(200),
             requiredError: z.string().max(200),
             outsideArea: z.string().max(200),
+            // Other texts of the widget. A shop saved before they existed gets the default.
+            pickupLocationLabel: z.string().trim().min(1).max(60).default('Pickup location'),
+            chooseLocation: z.string().trim().min(1).max(60).default('Choose a location'),
+            zipLabel: z.string().trim().min(1).max(60).default('ZIP or PIN code'),
+            loading: z.string().trim().min(1).max(60).default('Loading…'),
+            noDates: z.string().trim().min(1).max(200).default('No dates are available right now.'),
+            loadError: z.string().trim().min(1).max(200).default('Could not load dates. Please try again.'),
         }),
     }),
     pickup: z.strictObject(switches).refine(timeNeedsDate, TIME_NEEDS_DATE),
@@ -126,6 +143,7 @@ export const locationSchema = z.strictObject({
 });
 
 export type Schedule = z.infer<typeof scheduleSchema>;
+export type SlotInput = z.infer<typeof slot>;
 export type Section = keyof typeof sectionSchemas;
 export type Settings = { [K in Section]: z.infer<(typeof sectionSchemas)[K]> };
 export type PickupLocationInput = z.infer<typeof locationSchema>;
@@ -140,11 +158,13 @@ const defaultSchedule: z.infer<typeof scheduleSchema> = {
     minNoticeDays: 1,
     cutoffTime: null,
     bookingWindowDays: 30,
+    dailyOrderLimit: null,
+    timeStepMinutes: 30,
     weekdays: [1, 2, 3, 4, 5, 6],
     timeSlots: {},
     blockedDates: [],
 };
-const off = { enabled: false, datePicker: true, timePicker: false };
+const off = { enabled: false, datePicker: true, timePicker: false, timeMode: 'slot' as const };
 
 export const DEFAULT_SETTINGS: Settings = {
     general: {
@@ -165,6 +185,12 @@ export const DEFAULT_SETTINGS: Settings = {
             helpText: '',
             requiredError: 'Please choose a date and time',
             outsideArea: 'Sorry, we do not deliver to this area',
+            pickupLocationLabel: 'Pickup location',
+            chooseLocation: 'Choose a location',
+            zipLabel: 'ZIP or PIN code',
+            loading: 'Loading…',
+            noDates: 'No dates are available right now.',
+            loadError: 'Could not load dates. Please try again.',
         },
     },
     pickup: { ...off, displayName: 'Store Pickup' },

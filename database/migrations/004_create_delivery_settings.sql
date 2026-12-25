@@ -62,7 +62,9 @@ JSON KEYS: method switches (in pickup, local_delivery and shipping)
   enabled              the method is offered
   displayName          name shown to the customer
   datePicker           customer chooses a date
-  timePicker           customer chooses a time slot (needs datePicker = true)
+  timePicker           customer chooses a time (needs datePicker = true)
+  timeMode             "slot" = a fixed range, can have an order limit (default)
+                       "time" = an exact time, every timeStepMinutes, inside the open hours
 
 JSON KEYS: schedule (local_delivery.schedule, shipping.schedule,
                      pickup_locations.schedule)
@@ -72,9 +74,14 @@ JSON KEYS: schedule (local_delivery.schedule, shipping.schedule,
   cutoffTime           orders after this time count from the next day, or null
   bookingWindowDays    how many days ahead a customer can book
   weekdays             open days (for shipping: days the courier delivers)
-  timeSlots            weekday number -> list of [start, end]
+  timeStepMinutes      time mode only: offer a time every this many minutes (5 to 240, default 30)
+  timeSlots            weekday number -> list of [start, end] or [start, end, order limit].
+                       Slot mode: the slots. Time mode: the open hours. Limit null or missing = no limit.
+                       A slot that reached its limit is not offered (cancelled orders do not count)
   blockedDates         closed dates; one day has from = to
   blockedDates.reason  note for the merchant (optional)
+  dailyOrderLimit      most orders for one day, all slots together. null or missing = no limit.
+                       A day that reached the limit is not offered (cancelled orders do not count)
   dispatchDays         SHIPPING ONLY: days parcels go to the courier
   transitDays          SHIPPING ONLY: days the courier takes
 

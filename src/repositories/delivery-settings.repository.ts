@@ -84,6 +84,10 @@ function columns(input: PickupLocationInput) {
     return { ...input, schedule: JSON.stringify(input.schedule) };
 }
 
+function withStep(schedule: PickupLocation['schedule']): PickupLocation['schedule'] {
+    return { ...schedule, timeStepMinutes: schedule.timeStepMinutes ?? 30, dailyOrderLimit: schedule.dailyOrderLimit ?? null };
+}
+
 export async function listLocations(storeId: number): Promise<PickupLocation[]> {
     const [rows] = await pool.query<RowDataPacket[]>(
         'SELECT * FROM pickup_locations WHERE store_id = :storeId ORDER BY sort_order, location_id',
@@ -97,7 +101,8 @@ export async function listLocations(storeId: number): Promise<PickupLocation[]> 
         instructions: row.instructions,
         isActive: Boolean(row.is_active),
         sortOrder: row.sort_order,
-        schedule: fromJson<PickupLocation['schedule']>(row.schedule),
+        // Schedules saved before time steps existed get the default step.
+        schedule: withStep(fromJson<PickupLocation['schedule']>(row.schedule)),
     }));
 }
 

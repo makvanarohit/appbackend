@@ -4,6 +4,8 @@ import { findByShopDomain, markUninstalled, hardDeleteStore } from '../repositor
 import { handleShopUpdateWebhook } from './shop-details.service';
 import { handleOrderWebhook, handleThemeUpdateWebhook } from './order-webhook.service';
 import { checkAppStillInstalled } from './app-installation.service';
+import { pickChoiceAttributes } from '../models/order-choice';
+import { deleteForOrders } from '../repositories/order-schedule.repository';
 
 interface WebhookInput {
     webhookId: string;
@@ -54,8 +56,9 @@ function minimizeWebhookPayload(topic: string, payload: unknown): unknown {
                 'id', 'name', 'created_at', 'updated_at', 'cancelled_at', 'cancel_reason',
                 'fulfillment_status', 'financial_status',
             ]);
-            const deliveryDateAttribute = pickDeliveryDateAttribute(source.note_attributes);
-            if (deliveryDateAttribute.length > 0) safeOrder.note_attributes = deliveryDateAttribute;
+            // Only the attributes of the delivery widget are kept, never other note attributes.
+            const choiceAttributes = pickChoiceAttributes(source.note_attributes);
+            if (choiceAttributes.length > 0) safeOrder.note_attributes = choiceAttributes;
             return safeOrder;
         }
         case 'CUSTOMERS_DATA_REQUEST': {
@@ -86,31 +89,6 @@ function pickNested(source: Record<string, unknown>, keys: string[]): Record<str
     return Object.fromEntries(keys
         .filter((key) => source[key] !== undefined)
         .map((key) => [key, source[key]]));
-}
-
-// Keep only a date-shaped delivery-date attribute. Shopify note_attributes are
-// arbitrary merchant/customer-entered strings and must not be persisted wholesale.
-function pickDeliveryDateAttribute(value: unknown): { name: string; value: string }[] {
-    if (!Array.isArray(value)) return [];
-
-    for (const item of value) {
-        if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
-        const attribute = item as { name?: unknown; value?: unknown };
-        if (typeof attribute.name !== 'string' || typeof attribute.value !== 'string') continue;
-
-        const normalizedName = attribute.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (!/delivery.*date|date.*delivery/.test(normalizedName)) continue;
-
-        const dateValue = attribute.value.trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) continue;
-        const [year, month, day] = dateValue.split('-').map(Number);
-        const parsed = new Date(Date.UTC(year, month - 1, day));
-        if (parsed.getUTCFullYear() !== year || parsed.getUTCMonth() !== month - 1 || parsed.getUTCDate() !== day) continue;
-
-        // Standardize the key and discard arbitrary attribute names and values.
-        return [{ name: 'Delivery Date', value: dateValue }];
-    }
-    return [];
 }
 
 function isDuplicateKeyError(err: unknown): boolean {
@@ -194,6 +172,12 @@ async function handleCustomersRedact(payload: CustomersRedactPayload): Promise<v
     // An earlier order event may still be waiting or failed in the queue. Remove
     // its stored delivery date before acknowledging completion of this request.
     await redactPendingOrderWebhookPayloads(payload.shop_domain, payload.orders_to_redact);
+    // The saved delivery choice of these orders is removed too.
+    const store = await findByShopDomain(payload.shop_domain);
+    if (store && Array.isArray(payload.orders_to_redact)) {
+        const ids = payload.orders_to_redact.map(String).filter((id) => /^\d+$/.test(id));
+        await deleteForOrders(store.store_id, ids);
+    }
     console.log(
         `[gdpr] customer redact request received for shop ${payload.shop_domain}; related pending order payloads were redacted`,
     );
