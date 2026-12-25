@@ -18,6 +18,12 @@ export interface GeneralSettings {
         helpText: string;
         requiredError: string;
         outsideArea: string;
+        pickupLocationLabel: string;
+        chooseLocation: string;
+        zipLabel: string;
+        loading: string;
+        noDates: string;
+        loadError: string;
     };
 }
 
@@ -32,19 +38,26 @@ export interface DeliverySettings {
     locations: PickupLocation[];
 }
 
+// [from, to] or [from, to, order limit]
+export type Slot = [string, string] | [string, string, number | null];
+
 export interface MethodSwitches {
     enabled: boolean;
     displayName: string;
     datePicker: boolean;
     timePicker: boolean;
+    // slot = fixed ranges, with an optional order limit. time = an exact time, every few minutes.
+    timeMode: 'slot' | 'time';
 }
 
 export interface Schedule {
     minNoticeDays: number;
     cutoffTime: string | null;
     bookingWindowDays: number;
+    dailyOrderLimit: number | null; // most orders for one day; null = no limit
     weekdays: number[];
-    timeSlots: Record<string, [string, string][]>;
+    timeStepMinutes: number;
+    timeSlots: Record<string, Slot[]>;
     blockedDates: { from: string; to: string; reason?: string }[];
 }
 
@@ -71,3 +84,22 @@ export type ShippingSchedule = Schedule & {
 };
 
 export type ShippingSettings = MethodSwitches & { schedule: ShippingSchedule };
+
+export interface OrderScheduleItem {
+    orderId: string;
+    orderName: string | null;
+    method: DeliveryMethod;
+    date: string | null; // YYYY-MM-DD
+    slotStart: string | null; // HH:MM
+    slotEnd: string | null;
+    locationName: string | null;
+    cancelled: boolean;
+}
+
+export interface OrderScheduleList {
+    items: OrderScheduleItem[];
+    total: number;
+    page: number;
+    pageSize: number;
+    shopDomain: string;
+}

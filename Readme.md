@@ -38,6 +38,7 @@ The backend is a **separate project**. Its Readme explains every route used here
 15. [Security rules and things to know](#15-security-rules-and-things-to-know)
 16. [Build phases and checklist](#16-build-phases-and-checklist)
 17. [Delivery settings and recent changes](#17-delivery-settings-and-recent-changes-december-2026)
+18. [Product phases](#18-product-phases-what-the-app-does-what-is-done-what-is-next)
 
 ---
 
@@ -481,9 +482,12 @@ Test: as admin create a staff user, disable, enable, new password, 2FA reset. A 
 
 | Address | Page | What it does | How it saves |
 |---|---|---|---|
-| `/delivery/general` | General settings | App on or off, method order, default method, where to show the widget (cart page, cart drawer, product page), checkout rules, date and time format, texts, color | Save bar. The app switch saves at once |
+| `/` | Home | Setup checklist (methods, location, delivery area, widget in the theme, test order) and a summary | Read only |
+| `/delivery` | Delivery methods | Three cards (pickup, local delivery, shipping) with On/Off, a short summary and Set up / Manage | Read only |
+| `/delivery/general` | Settings (General) | App on or off, method order, default method, where to show the widget (cart page, cart drawer, product page), checkout rules, date and time format, texts, color | Save bar. The app switch saves at once |
 | `/delivery/pickup` | Store pickup | Pickup on or off, name, date and time pickers, locations and their schedules | "Save method" and "Save location" buttons |
 | `/delivery/local` | Local delivery | Delivery on or off, name, pickers, ZIP or PIN codes, schedule | "Save local delivery" button |
+| `/delivery/orders` | Scheduled orders | Orders with a delivery choice: filters (date, method, cancelled), search by order number, 25 per page | Read only |
 | `/delivery/shipping` | Shipping | Shipping on or off, name, pickers, dispatch days, transit days, courier days | "Save shipping" button |
 
 All these pages work inside Shopify Admin and in a support session. A `support` user can only view (`useCanEdit`).
@@ -496,6 +500,7 @@ All these pages work inside Shopify Admin and in a support session. A `support` 
 | `src/pages/StorePickup.tsx` | Store pickup page |
 | `src/pages/LocalDelivery.tsx` | Local delivery page |
 | `src/pages/Shipping.tsx` | Shipping page |
+| `src/pages/ScheduledOrders.tsx` | Scheduled orders list (`s-table` with pagination and filters) |
 | `src/components/delivery/ScheduleEditor.tsx` | Weekdays, time slots, notice, cut-off, booking window, blocked dates. Used by pickup, local delivery and shipping |
 | `src/components/delivery/fields.ts` | Small helpers to read field values |
 | `src/types/deliverySettings.ts` | Types for the settings API |
@@ -504,7 +509,7 @@ The menu entries are in `router/AppRouter.tsx` (Shopify Admin) and `components/S
 
 ### 17.3 Backend routes used
 
-`GET /api/delivery-settings`, `PUT /api/delivery-settings/general`, `/pickup`, `/local_delivery`, `/shipping`, `/app`, and `POST`, `PUT`, `DELETE` on `/api/delivery-settings/pickup-locations`.
+`GET /api/delivery-settings`, `PUT /api/delivery-settings/general`, `/pickup`, `/local_delivery`, `/shipping`, `/app`, and `GET /api/order-schedules` (filters `when`, `method`, `cancelled`, `q`, `page`), and `POST`, `PUT`, `DELETE` on `/api/delivery-settings/pickup-locations`.
 
 - `general`, `pickup`, `local_delivery` and `shipping` send `{ version, data }`. They share one version number.
 - `412` means someone else saved first. Reload the page. (`409` still means "store is not set up".)
@@ -531,3 +536,174 @@ We use `react-hook-form` with `zod` (`@hookform/resolvers`).
 - Done: Local delivery, Store pickup, Shipping, General settings.
 - Staff screens (login, 2FA, 2FA setup, open a shop, staff list) also use it. Rules are in `src/schemas/staff.ts`. The hook `src/hooks/useFormFields.ts` connects a text field with one line: `<s-text-field {...field('username')} />`.
 - Not changed on purpose: `Settings.tsx` and `AdvancedSettings.tsx` (save bar demos from the starter template) and `StoreConnect.tsx` (old standalone page, not used).
+
+### 17.7 Time mode and order limit (December 2026)
+
+Pickup, Local delivery and Shipping each have, when "Customers choose a time" is on, a choice **How customers choose the time**:
+
+- **Time slot**: fixed ranges per open day. Each slot has an **Order limit** (empty = no limit).
+- **Exact time**: the ranges are the open hours, and **Offer a time every (minutes)** sets the gap.
+
+Files: `components/delivery/TimeModeSelect.tsx` (the choice), `ScheduleEditor.tsx` (slot rows with the limit, the step field), the three method pages, `schemas/delivery.ts` and `types/deliverySettings.ts`. The Scheduled orders list shows a single time when there is no end time.
+
+### 17.8 App structure and navigation (December 2026)
+
+The menu starts with what a merchant wants to do. **No component file is deleted.** Components can change inside, but their files stay.
+
+| Menu | Page | What for |
+|---|---|---|
+| Home | `/` | What to do next, and how the app is doing |
+| Delivery methods | `/delivery` | The three methods. Pickup, Local delivery and Shipping are opened from here (each has a link back above the title). Their addresses still work |
+| Scheduled orders | `/delivery/orders` | Orders with a delivery choice |
+| Settings | `/delivery/general` | Widget status, method order, where to show the widget, checkout rules, formats, texts, color |
+
+- The starter template pages are not in the menu any more, but the files and the routes stay: `Settings.tsx` at `/settings` and `AdvancedSettings.tsx` at `/settings/advanced`. Also kept: `StoreConnect.tsx`, `StandaloneApp.tsx`, `StandaloneHeader.tsx`.
+- The Home checklist uses the real data: a step is "Done" when a method is on, a pickup location exists, a ZIP or PIN code is added, or an order with a delivery choice exists. "Add the widget to your cart page" cannot be read from Shopify, so the merchant marks it as done (kept in the browser, per shop). The theme editor link uses `VITE_SHOPIFY_API_KEY`.
+- Settings shows only the cart page as a place for the widget. The cart drawer and product page switches are hidden until those blocks exist. The data keeps the keys.
+- New files: `pages/Home.tsx`, `pages/DeliveryMethods.tsx`, `components/delivery/BackLink.tsx`, `lib/summary.ts`.
+
+### 17.9 One way to save (December 2026)
+
+Every settings page now saves from the **save bar** (Shopify's bar in the admin, our own bar in support mode). The "Save ..." buttons at the bottom of Store pickup, Local delivery and Shipping are gone.
+
+- The bar appears when the page has unsaved changes, and goes away after a successful save or a Discard.
+- Leaving the page (menu, links) with unsaved changes is stopped by the bar: Shopify does it in the admin, `useSafeNavigate` does it in support mode.
+- `useSaveBar` has a second mode: pass `dirty` (for example `formState.isDirty` of React Hook Form) and the bar follows it. The first mode (the bar opens when the person types in a container) is unchanged and is used by General settings. `onSave` must **throw** when the save failed, so the bar stays open. The buttons always call the newest `onSave` and `onDiscard`.
+- Store pickup has two forms (the method and one location). One bar saves both, and Discard resets both. **Close** on a location throws away its changes.
+
+### 17.10 Widget preview in Settings (December 2026)
+
+Settings has a **Preview** card on the side (`<s-section slot="aside">`). It draws the cart widget from the form values while you type: title, help text, accent color, the order of the methods, the default method, date and time labels, date format (DD/MM/YYYY, MM/DD/YYYY or YYYY-MM-DD) and 12 or 24 hour time. It also shows the message for a missing choice and for a ZIP or PIN code you do not serve.
+
+- It shows only the methods that are on, and the date, time and ZIP fields that the selected method uses. If no method is on, it says so.
+- Files: `components/delivery/WidgetPreview.tsx` and `widget-preview.css`. The CSS copies the style of the real widget, because the real widget is drawn by the store's theme and not by Polaris.
+- The method switches come from the last load of the page. If you change a method on another page, reload Settings.
+- Dates and times are examples. Keep the texts in `WidgetPreview.tsx` in step with the widget (`widget-ui/src/App.tsx`).
+
+### 17.11 Widget texts (December 2026)
+
+Settings, section "Text and color", has six more text fields: ZIP or PIN code label, Pickup location label, Pickup location placeholder, "no date" message, "cannot load dates" message and Loading text. The preview uses the ZIP or PIN code label. Files changed: `GeneralSettings.tsx`, `WidgetPreview.tsx`, `schemas/delivery.ts`, `types/deliverySettings.ts`. The widget (`widget-ui/src/App.tsx`, `types.ts`) reads them from `/proxy/config`.
+
+### 17.12 Simpler schedule editor (December 2026)
+
+`components/delivery/ScheduleEditor.tsx` is shorter. The props and the saved data (`timeSlots` per weekday) did not change, so the pages, the API and the widget are the same.
+
+| Part | What it shows |
+|---|---|
+| Open days | Seven day buttons (Mon to Sun). A day that is switched on gets the hours of the other open days |
+| Time slots (or Open hours) | **One list for every open day**. A change is written to all open days. Slot rows have From, To and an Order limit (slot mode), or From and To (exact time mode, with "Offer a time every N minutes") |
+| Some days have different hours | A checkbox. When it is on (or when the saved days already differ), each open day has its own list. Turning it off asks first, because the hours of the first open day replace the others |
+| Ordering rules | One line summary (notice, cut-off, days ahead) and an Edit button. It opens by itself when a field has an error |
+| Blocked dates | "Blocked dates (N)" and an Edit button. It opens by itself when there is an error |
+
+Behaviour: different hours are never hidden. If the saved days differ, the per-day view is shown and the person cannot hide them by accident. The old "Copy to all open days" button is gone: the one list does the same.
+
+### 17.13 Order limit per day (December 2026)
+
+The schedule editor (`ScheduleEditor.tsx`), under **Ordering rules**, has **Order limit per day**: the most orders for one day, all slots together. Empty means no limit. A full day is not offered to customers. The one-line summary shows it ("no daily limit" or "N orders a day"). Files changed: `ScheduleEditor.tsx`, `schemas/delivery.ts`, `types/deliverySettings.ts`, `StorePickup.tsx` (the new location starts with no limit). The widget does not change: the server hides full days.
+
+---
+
+## 18. Product phases (what the app does, what is done, what is next)
+
+Status words: **Done** = built and tested in a simulated store, **Done (earlier)** = a later-phase item that we built early, **Not started**. Nothing has been tested yet in a real Shopify store (see 18.5).
+
+### 18.1 Phase 1: the first version
+
+The goal: a merchant can offer pickup, local delivery and shipping, the customer chooses on the cart page, and the choice is saved on the order.
+
+**General settings** (`/delivery/general`)
+
+| Item | Purpose | Status |
+|---|---|---|
+| App on or off | Hide the widget without uninstalling | Done |
+| Methods on or off, their order, a default method | Offer only what the store does | Done |
+| Choice required before checkout | Stop checkout until a choice is made | Done |
+| Hide express checkout buttons | Stop customers from skipping the picker | Done |
+| Select the first free date and time | Fewer clicks | Done |
+| Date format, time format (12 or 24 hour), first day of the week | Match the store's customers | Done |
+| Time zone (view only, from Shopify) | Cut-off times use the shop's time | Done |
+| Widget texts and accent color | The shop's own words and brand | Done |
+| Where to show the widget (cart page) | Merchant switches it off per page type | Done (cart page only) |
+
+**Each method** (pickup, local delivery, shipping)
+
+| Item | Purpose | Status |
+|---|---|---|
+| On or off, name shown to customers | Own words per method | Done |
+| Date picker on or off | The customer chooses a date, or only the method | Done |
+| Time picker on or off | The customer chooses a time | Done |
+| Open days, notice (days), cut-off time, how far ahead, blocked dates | The delivery rules | Done |
+| Pickup: locations (name, address, phone, instructions, on or off), a schedule for each | Where to collect | Done |
+| Local delivery: ZIP or PIN codes, message for other areas | Where you deliver | Done |
+| Shipping: processing days, dispatch days, transit days, courier delivery days | When the parcel arrives | Done |
+
+**Customer widget, orders and admin**
+
+| Item | Purpose | Status |
+|---|---|---|
+| Widget on the cart page (theme app extension, React, in chunks) | The customer's choice | Done |
+| Dates and slots calculated by the server | Only valid choices are offered | Done |
+| Choice saved on the order (`order_schedules`) | The store knows what to prepare, and when | Done |
+| Scheduled orders list (filters, search, pages) | See upcoming deliveries | Done |
+| Home checklist, Delivery methods overview, Settings with a live preview | Easy setup | Done |
+| One save bar on every settings page | One way to save | Done |
+| Staff login with 2FA, "Open as merchant" (read only for support, edit for admin) | Our own support | Done |
+
+### 18.2 Phase 2: more control
+
+| Item | Purpose | Status |
+|---|---|---|
+| Order limit per slot | A slot can hold only N orders | Done (earlier) |
+| Exact time mode (every N minutes) next to time slots | Not every store works with slots | Done (earlier) |
+| Order limit per day | A day can hold only N orders | Done (earlier) |
+| Editable widget texts | Everything the customer sees can be reworded | Done (earlier) |
+| Simpler schedule editor (one list of slots for all days) | Shorter forms | Done (earlier) |
+| Preparation time per product or collection | A cake needs 3 days, cookies 1 day. The longest wins | Not started |
+| Allow only some methods for some products | For example no shipping for fresh food | Not started |
+| Cart drawer and product page widget | The customer chooses without the cart page | Not started (the switches are hidden until then) |
+| Order tags and a delivery note on the order | The merchant filters orders. Needs `write_orders` | Not started |
+| Calendar instead of a date list | Easier to read for far dates | Not started |
+| Many delivery zones, each with its own rules and minimum order amount | Different areas, different rules | Not started |
+| Order calendar view in the admin | See the week at a glance | Not started |
+| Custom CSS and method icons | Match any theme | Not started |
+| Email or SMS to the customer, and rescheduling | Fewer calls to the store | Not started |
+
+### 18.3 Phase 3: advanced
+
+| Item | Purpose | Status |
+|---|---|---|
+| Delivery fees by area, date or slot | Charge more for a Sunday or a far area | Not started (needs a Shopify delivery customization) |
+| Check the choice in checkout, not only in the cart | "Buy now" and express checkout cannot skip it. Needs a Shopify Function | Not started |
+| Date picker inside checkout | Only Shopify Plus stores can change those checkout steps | Not started |
+| Curbside pickup | A pickup variant | Not started |
+| Area by distance, driver apps, Google Calendar | Delivery operations | Not started |
+| Shipping rules by country, ZIP or courier | Different transit times | Not started |
+| POS | Staff take the choice in a shop | Not started |
+| Texts per customer language, more languages | Stores in many languages | Not started |
+| Billing and plans | Charge merchants (the `stores` table has plan columns, nothing uses them) | Not started |
+| Application-only access tokens | Background jobs when the refresh token is lost (backend README section 18) | Not started |
+
+### 18.4 Known limits (all phases)
+
+- Slot and day limits are not a reservation. Two customers can both order the last place. The second order is saved, and only the server log shows the problem.
+- A customer can change the cart attributes in the browser. The backend only logs a choice that does not match the settings.
+- The customer's ZIP or PIN code is not saved on the order, so it cannot be checked later.
+- The widget works on the cart page only. A customer who goes straight to checkout never sees it.
+- Each shop has one set of widget texts.
+
+### 18.5 What is still to prove
+
+Everything below was tested with type-checks, builds and tests in a simulated page or against a real database, but **not in a real Shopify store**:
+
+1. The widget loads on a real cart page, and its files load from Shopify's CDN without a browser error.
+2. `/apps/delivery/config` works through the real App Proxy (the signature check).
+3. The settings pages work with the real Polaris elements and the Shopify save bar.
+4. Shopify keeps the `_dd_*` cart attributes on the order, and the order webhooks arrive with `note_attributes` (protected customer data approval).
+5. `shopify.app.toml` is accepted by `shopify app deploy`.
+
+### 18.6 Next steps
+
+1. Test on a development store (18.5) and fix what it shows.
+2. Choose the next Phase 2 item. A good first one is preparation time per product.
+3. Keep this section up to date after each step.

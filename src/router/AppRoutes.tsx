@@ -17,6 +17,8 @@ import GeneralSettings from '@/pages/GeneralSettings';
 import StorePickup from '@/pages/StorePickup';
 import LocalDelivery from '@/pages/LocalDelivery';
 import Shipping from '@/pages/Shipping';
+import ScheduledOrders from '@/pages/ScheduledOrders';
+import DeliveryMethods from '@/pages/DeliveryMethods';
 import NotFound from '@/pages/NotFound';
 
 const AppRoutes = () => {
@@ -24,10 +26,12 @@ const AppRoutes = () => {
     <Routes>
       {/* Main dashboard */}
       <Route path="/" element={<Home />} />
+      <Route path="/delivery" element={<DeliveryMethods />} />
       <Route path="/delivery/general" element={<GeneralSettings />} />
       <Route path="/delivery/pickup" element={<StorePickup />} />
       <Route path="/delivery/local" element={<LocalDelivery />} />
       <Route path="/delivery/shipping" element={<Shipping />} />
+      <Route path="/delivery/orders" element={<ScheduledOrders />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/settings/advanced" element={<AdvancedSettings />} />
 

@@ -2,9 +2,13 @@ import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { shippingSchema } from '@/schemas/delivery';
+import BackLink from '@/components/delivery/BackLink';
 import LoadingScreen from '@/components/LoadingScreen';
+import SaveBar from '@/components/SaveBar';
+import useSaveBar from '@/hooks/useSaveBar';
 import ScheduleEditor from '@/components/delivery/ScheduleEditor';
 import { checkedOf, valueOf } from '@/components/delivery/fields';
+import TimeModeSelect from '@/components/delivery/TimeModeSelect';
 import { useApiGet } from '@/hooks/useApiGet';
 import { useApiSend } from '@/hooks/useApiSend';
 import useCanEdit from '@/hooks/useCanEdit';
@@ -33,8 +37,10 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
     const changeSchedule = (part: Partial<ShippingSettings['schedule']>) =>
         change({ schedule: { ...schedule, ...part } });
 
-    const save = handleSubmit(async (data) => {
-        try {
+    // Throws when nothing was saved, so the save bar stays open.
+    const save = async () => {
+        let saved = false;
+        await handleSubmit(async (data) => {
             const result = await send<{ version: number; data: ShippingSettings }>(
                 `${PATH}/shipping`,
                 'PUT',
@@ -42,14 +48,19 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
             );
             setVersion(result.version);
             reset(result.data);
+            saved = true;
             showToast('Saved');
-        } catch { /* shown in the banner */ }
-    });
+        })();
+        if (!saved) throw new Error('Not saved');
+    };
+    const bar = useSaveBar({ id: 'shipping-save-bar', dirty: formState.isDirty, onSave: save, onDiscard: () => reset() });
 
     const missingSlots = method.timePicker && schedule.weekdays.some((d) => !schedule.timeSlots[String(d)]?.length);
 
     return (
         <s-page heading="Shipping">
+            <SaveBar id="shipping-save-bar" onSave={() => void bar.save().catch(() => undefined)} onDiscard={() => void bar.discard()} />
+            <BackLink />
             {error && <s-banner tone="critical" heading="Not saved">{error}</s-banner>}
             {missingSlots && (
                 <s-banner tone="warning">The time picker is on, but some delivery days have no time slot.</s-banner>
@@ -65,9 +76,13 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
                         onChange={(e) => change({
                             datePicker: checkedOf(e), timePicker: checkedOf(e) && method.timePicker,
                         })} />
-                    <s-checkbox label="Customers choose a time slot" details="Turn on only if your courier can keep the time." checked={method.timePicker}
+                    <s-checkbox label="Customers choose a time" details="Turn on only if your courier can keep the time." checked={method.timePicker}
                         disabled={disabled || !method.datePicker}
                         onChange={(e) => change({ timePicker: checkedOf(e) })} />
+                    {method.timePicker && (
+                        <TimeModeSelect value={method.timeMode} disabled={disabled}
+                            onChange={(timeMode) => change({ timeMode })} />
+                    )}
                 </s-stack>
             </s-section>
 
@@ -96,18 +111,12 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
             </s-section>
 
             <s-section heading="Schedule">
-                <ScheduleEditor value={schedule} showSlots={method.timePicker} disabled={disabled}
+                <ScheduleEditor value={schedule} showSlots={method.timePicker} timeMode={method.timeMode} disabled={disabled}
                     noticeLabel="Processing days (time to pack the order)"
                     daysHeading="Days the courier delivers"
                     errors={errors.schedule}
                     onChange={(next) => changeSchedule(next)} />
             </s-section>
-
-            <s-stack direction="inline">
-                <s-button variant="primary" loading={isSaving} disabled={disabled} onClick={() => void save()}>
-                    Save shipping
-                </s-button>
-            </s-stack>
         </s-page>
     );
 };
@@ -118,6 +127,7 @@ const Shipping = () => {
     if (error || !data) {
         return (
             <s-page heading="Shipping">
+            <BackLink />
                 <s-banner tone="critical" heading="Could not load settings">
                     <s-paragraph>{error}</s-paragraph>
                     <s-button onClick={() => void reload()}>Try again</s-button>

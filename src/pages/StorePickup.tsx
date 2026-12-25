@@ -2,9 +2,13 @@ import { useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { pickupLocationSchema, pickupMethodSchema } from '@/schemas/delivery';
+import BackLink from '@/components/delivery/BackLink';
 import LoadingScreen from '@/components/LoadingScreen';
+import SaveBar from '@/components/SaveBar';
+import useSaveBar from '@/hooks/useSaveBar';
 import ScheduleEditor from '@/components/delivery/ScheduleEditor';
 import { checkedOf, valueOf } from '@/components/delivery/fields';
+import TimeModeSelect from '@/components/delivery/TimeModeSelect';
 import { useApiGet } from '@/hooks/useApiGet';
 import { useApiSend } from '@/hooks/useApiSend';
 import useCanEdit from '@/hooks/useCanEdit';
@@ -23,6 +27,8 @@ const NEW_LOCATION: PickupLocationInput = {
         minNoticeDays: 0,
         cutoffTime: null,
         bookingWindowDays: 14,
+        dailyOrderLimit: null,
+        timeStepMinutes: 30,
         weekdays: [1, 2, 3, 4, 5, 6],
         timeSlots: {},
         blockedDates: [],
@@ -68,27 +74,48 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
     };
     const close = () => setEditingId(undefined);
 
-    // On an error the hook keeps the message, and the banner shows it.
-    const saveMethod = methodForm.handleSubmit(async (data) => {
-        try {
+    // Both forms are saved from the save bar. A function throws when nothing was saved, so the bar stays open.
+    const saveMethod = async () => {
+        let saved = false;
+        await methodForm.handleSubmit(async (data) => {
             const result = await send<{ version: number }>(`${PATH}/pickup`, 'PUT', { version, data });
             setVersion(result.version);
-            showToast('Saved');
-        } catch { /* shown in the banner */ }
-    });
+            methodForm.reset(data);
+            saved = true;
+        })();
+        if (!saved) throw new Error('Not saved');
+    };
 
-    const saveLocation = locationForm.handleSubmit(async (input) => {
-        const id = editingId ?? null;
-        try {
-            const saved = await send<PickupLocation>(
+    const saveLocation = async () => {
+        let saved = false;
+        await locationForm.handleSubmit(async (input) => {
+            const id = editingId ?? null;
+            const result = await send<PickupLocation>(
                 id === null ? `${PATH}/pickup-locations` : `${PATH}/pickup-locations/${id}`,
                 id === null ? 'POST' : 'PUT',
                 input,
             );
-            setLocations((list) => (id === null ? [...list, saved] : list.map((l) => (l.id === id ? saved : l))));
+            setLocations((list) => (id === null ? [...list, result] : list.map((l) => (l.id === id ? result : l))));
             close();
-            showToast('Location saved');
-        } catch { /* shown in the banner */ }
+            saved = true;
+        })();
+        if (!saved) throw new Error('Not saved');
+    };
+
+    const methodDirty = methodForm.formState.isDirty;
+    const locationDirty = editingId !== undefined && locationForm.formState.isDirty;
+    const bar = useSaveBar({
+        id: 'pickup-save-bar',
+        dirty: methodDirty || locationDirty,
+        onSave: async () => {
+            if (methodDirty) await saveMethod();
+            if (locationDirty) await saveLocation();
+            showToast('Saved');
+        },
+        onDiscard: () => {
+            methodForm.reset();
+            close();
+        },
     });
 
     const deleteLocation = async (id: number) => {
@@ -114,6 +141,8 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
 
     return (
         <s-page heading="Store pickup">
+            <SaveBar id="pickup-save-bar" onSave={() => void bar.save().catch(() => undefined)} onDiscard={() => void bar.discard()} />
+            <BackLink />
             {error && <s-banner tone="critical" heading="Not saved">{error}</s-banner>}
             {method.enabled && !locations.some((l) => l.isActive) && (
                 <s-banner tone="warning">Pickup is on, but there is no active location.</s-banner>
@@ -133,14 +162,13 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
                         onChange={(e) => setMethod({
                             ...method, datePicker: checkedOf(e), timePicker: checkedOf(e) && method.timePicker,
                         })} />
-                    <s-checkbox label="Customers choose a time slot" checked={method.timePicker}
+                    <s-checkbox label="Customers choose a time" checked={method.timePicker}
                         disabled={disabled || !method.datePicker}
                         onChange={(e) => setMethod({ ...method, timePicker: checkedOf(e) })} />
-                    <s-stack direction="inline">
-                        <s-button variant="primary" disabled={disabled} onClick={() => void saveMethod()}>
-                            Save method
-                        </s-button>
-                    </s-stack>
+                    {method.timePicker && (
+                        <TimeModeSelect value={method.timeMode} disabled={disabled}
+                            onChange={(timeMode) => setMethod({ ...method, timeMode })} />
+                    )}
                 </s-stack>
             </s-section>
 
@@ -182,14 +210,9 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
                             disabled={disabled} onInput={(e) => change({ instructions: valueOf(e) || null })} />
                         <s-checkbox label="Location is active" checked={draft.isActive} disabled={disabled}
                             onChange={(e) => change({ isActive: checkedOf(e) })} />
-                        <ScheduleEditor errors={errors.schedule} value={draft.schedule} showSlots={method.timePicker} disabled={disabled}
+                        <ScheduleEditor errors={errors.schedule} value={draft.schedule} showSlots={method.timePicker} timeMode={method.timeMode} disabled={disabled}
                             onChange={(schedule) => change({ schedule })} />
                         <s-stack direction="inline" gap="small-200">
-                            <s-button variant="primary" loading={isSaving}
-                                disabled={!canEdit}
-                                onClick={() => void saveLocation()}>
-                                Save location
-                            </s-button>
                             <s-button onClick={close}>Close</s-button>
                             {editingId !== null && (
                                 <s-button tone="critical" disabled={disabled}
@@ -211,6 +234,7 @@ const StorePickup = () => {
     if (error || !data) {
         return (
             <s-page heading="Store pickup">
+                <BackLink />
                 <s-banner tone="critical" heading="Could not load settings">
                     <s-paragraph>{error}</s-paragraph>
                     <s-button onClick={() => void reload()}>Try again</s-button>

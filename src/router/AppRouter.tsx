@@ -36,19 +36,16 @@ const AppNav = () => {
 
   return (
     <s-app-nav>
+      <s-link href="/" onClick={goTo('/')}>
+        Home
+      </s-link>
+      <s-link href="/delivery" onClick={goTo('/delivery')}>
+        Delivery methods
+      </s-link>
+      <s-link href="/delivery/orders" onClick={goTo('/delivery/orders')}>
+        Scheduled orders
+      </s-link>
       <s-link href="/delivery/general" onClick={goTo('/delivery/general')}>
-        General settings
-      </s-link>
-      <s-link href="/delivery/pickup" onClick={goTo('/delivery/pickup')}>
-        Store pickup
-      </s-link>
-      <s-link href="/delivery/local" onClick={goTo('/delivery/local')}>
-        Local delivery
-      </s-link>
-      <s-link href="/delivery/shipping" onClick={goTo('/delivery/shipping')}>
-        Shipping
-      </s-link>
-      <s-link href="/settings" onClick={goTo('/settings')}>
         Settings
       </s-link>
     </s-app-nav>

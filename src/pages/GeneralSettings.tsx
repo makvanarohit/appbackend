@@ -9,6 +9,7 @@ import { useApiSend } from '@/hooks/useApiSend';
 import useCanEdit from '@/hooks/useCanEdit';
 import useSaveBar from '@/hooks/useSaveBar';
 import { messageIn } from '@/components/delivery/fields';
+import WidgetPreview from '@/components/delivery/WidgetPreview';
 import type { DeliveryMethod, DeliverySettings, GeneralSettings as General } from '@/types/deliverySettings';
 
 const PATH = '/api/delivery-settings';
@@ -26,8 +27,6 @@ const CHECKS = [
 ] as const;
 const PLACES = [
     ['cartPage', 'Cart page', 'Works first. Add the widget block to your cart page in the theme editor.'],
-    ['cartDrawer', 'Cart drawer', 'Will work when we add the drawer block.'],
-    ['productPage', 'Product page', 'Will work when we add the product page block.'],
 ] as const;
 const TEXTS = [
     ['widgetTitle', 'Widget title', 120],
@@ -36,6 +35,12 @@ const TEXTS = [
     ['helpText', 'Help text', 200],
     ['requiredError', 'Message when nothing is chosen', 200],
     ['outsideArea', 'Message for areas you do not deliver to', 200],
+    ['zipLabel', 'ZIP or PIN code field label', 60],
+    ['pickupLocationLabel', 'Pickup location field label', 60],
+    ['chooseLocation', 'Pickup location placeholder', 60],
+    ['noDates', 'Message when no date is available', 200],
+    ['loadError', 'Message when dates cannot be loaded', 200],
+    ['loading', 'Loading text', 60],
 ] as const;
 
 type FieldEvent = { currentTarget: unknown };
@@ -90,7 +95,7 @@ const Form = ({ initial, reload }: { initial: DeliverySettings; reload: () => vo
     };
 
     return (
-        <s-page heading="General settings">
+        <s-page heading="Settings">
             <SaveBar id={SAVE_BAR} onSave={() => void save()} onDiscard={() => void discard()} />
 
             {error && (
@@ -108,6 +113,15 @@ const Form = ({ initial, reload }: { initial: DeliverySettings; reload: () => vo
                     checked={appEnabled}
                     disabled={!canEdit || isSaving}
                     onChange={(e) => void toggleApp(checkedOf(e))}
+                />
+            </s-section>
+
+            <s-section slot="aside" heading="Preview">
+                <WidgetPreview
+                    general={form}
+                    pickup={initial.pickup}
+                    localDelivery={initial.local_delivery}
+                    shipping={initial.shipping}
                 />
             </s-section>
 
@@ -158,7 +172,7 @@ const Form = ({ initial, reload }: { initial: DeliverySettings; reload: () => vo
                                 <s-text tone="critical">{messageIn(errors.widgetPlacement)}</s-text>
                             )}
                             <s-text color="subdued">
-                                You also add the widget to your theme in the theme editor. This setting can switch it
+                                More places (cart drawer, product page) are planned. You also add the widget to your theme in the theme editor. This setting can switch it
                                 off on a page type without editing the theme.
                             </s-text>
                         </s-stack>
@@ -237,7 +251,7 @@ const GeneralSettings = () => {
     if (isLoading) return <LoadingScreen />;
     if (error || !data) {
         return (
-            <s-page heading="General settings">
+            <s-page heading="Settings">
                 <s-banner tone="critical" heading="Could not load settings">
                     <s-paragraph>{error}</s-paragraph>
                     <s-button onClick={() => void reload()}>Try again</s-button>

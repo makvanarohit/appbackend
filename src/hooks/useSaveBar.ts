@@ -58,6 +58,10 @@ interface UseSaveBarOptions {
    * containerRef is still safe to attach either way; it just won't
    * listen for anything while disabled. Defaults to true. */
   enabled?: boolean;
+  // Controlled mode: the page says if there are unsaved changes (for example from React Hook Form).
+  // The bar is then shown and hidden by this value, not by typing in the container.
+  // onSave must throw when the save failed, so the bar stays open.
+  dirty?: boolean;
 }
 
 const useSaveBar = <T extends HTMLElement = HTMLDivElement>({
@@ -65,9 +69,18 @@ const useSaveBar = <T extends HTMLElement = HTMLDivElement>({
   onSave,
   onDiscard,
   enabled = true,
+  dirty,
 }: UseSaveBarOptions) => {
+  const controlled = dirty !== undefined;
   const [isDirty, setIsDirty] = useState(false);
   const containerRef = useRef<T>(null);
+  // The newest onSave and onDiscard. The standalone bar keeps the functions from the first render,
+  // so the buttons must read the newest ones from here.
+  const latest = useRef({ onSave, onDiscard });
+  useEffect(() => {
+    latest.current = { onSave, onDiscard };
+  }, [onSave, onDiscard]);
+  const shown = useRef(false); // controlled mode: is the bar open now
   // ===== STANDALONE MODE =====
   // Present only when rendered under StandaloneSaveBarProvider (standalone
   // mode). Reading it unconditionally keeps hook order stable; it's only
@@ -78,7 +91,8 @@ const useSaveBar = <T extends HTMLElement = HTMLDivElement>({
   // ===== END STANDALONE MODE =====
 
   const save = useCallback(async () => {
-    await onSave();
+    await latest.current.onSave();
+    if (controlled) return; // the page's "dirty" value hides the bar once the save worked
     setIsDirty(false);
     if (isEmbedded()) {
       await window.shopify.saveBar.hide(id);
@@ -87,10 +101,11 @@ const useSaveBar = <T extends HTMLElement = HTMLDivElement>({
       standalone?.hide(id);
       // ===== END STANDALONE MODE =====
     }
-  }, [id, onSave, standalone]);
+  }, [id, controlled, standalone]);
 
   const discard = useCallback(async () => {
-    await onDiscard?.();
+    await latest.current.onDiscard?.();
+    if (controlled) return;
     setIsDirty(false);
     if (isEmbedded()) {
       await window.shopify.saveBar.hide(id);
@@ -99,10 +114,10 @@ const useSaveBar = <T extends HTMLElement = HTMLDivElement>({
       standalone?.hide(id);
       // ===== END STANDALONE MODE =====
     }
-  }, [id, onDiscard, standalone]);
+  }, [id, controlled, standalone]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || controlled) return;
     const node = containerRef.current;
     if (!node) return;
 
@@ -129,9 +144,43 @@ const useSaveBar = <T extends HTMLElement = HTMLDivElement>({
       node.removeEventListener('input', markDirty);
       node.removeEventListener('change', markDirty);
     };
-  }, [id, save, discard, standalone, enabled]);
+  }, [id, save, discard, standalone, enabled, controlled]);
 
-  return { containerRef, isDirty, save, discard };
+  // Controlled mode: show the bar when the page says "dirty", hide it when the page says "not dirty".
+  useEffect(() => {
+    if (!controlled || !enabled) return;
+    if (dirty && !shown.current) {
+      shown.current = true;
+      if (isEmbedded()) {
+        window.shopify.saveBar.show(id);
+      } else {
+        standalone?.show({ id, onSave: save, onDiscard: discard });
+      }
+    } else if (!dirty && shown.current) {
+      shown.current = false;
+      if (isEmbedded()) {
+        void window.shopify.saveBar.hide(id);
+      } else {
+        standalone?.hide(id);
+      }
+    }
+  }, [controlled, dirty, enabled, id, save, discard, standalone]);
+
+  // Leaving the page closes the bar.
+  useEffect(() => {
+    const flag = shown;
+    return () => {
+      if (!flag.current) return;
+      flag.current = false;
+      if (isEmbedded()) {
+        void window.shopify.saveBar.hide(id);
+      } else {
+        standalone?.hide(id);
+      }
+    };
+  }, [id, standalone]);
+
+  return { containerRef, isDirty: controlled ? Boolean(dirty) : isDirty, save, discard };
 };
 
 export default useSaveBar;

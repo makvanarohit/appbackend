@@ -10,11 +10,9 @@ interface StandaloneLayoutProps {
 
 const NAV_ITEMS = [
   { label: 'Home', path: '/', icon: 'home' },
-  { label: 'General settings', path: '/delivery/general', icon: 'delivery' },
-  { label: 'Store pickup', path: '/delivery/pickup', icon: 'store' },
-  { label: 'Local delivery', path: '/delivery/local', icon: 'location' },
-  { label: 'Shipping', path: '/delivery/shipping', icon: 'package' },
-  { label: 'Settings', path: '/settings', icon: 'settings' },
+  { label: 'Delivery methods', path: '/delivery', icon: 'delivery' },
+  { label: 'Scheduled orders', path: '/delivery/orders', icon: 'order' },
+  { label: 'Settings', path: '/delivery/general', icon: 'settings' },
 ] as const;
 
 const MOBILE_NAV_POPOVER_ID = 'standalone-mobile-navigation';
@@ -28,10 +26,10 @@ const StandaloneLayout = ({ onDisconnect, children }: StandaloneLayoutProps) => 
       <aside className="admin-sidebar" aria-label="App navigation">
         <s-box padding="base">
           <s-stack gap="small-200">
-            <s-text type="strong">My Shopify App</s-text>
+            <s-text type="strong">Delivery Scheduler</s-text>
             <s-divider />
             {NAV_ITEMS.map((item) => {
-              const active = location.pathname === item.path;
+              const active = item.path === '/delivery' ? ['/delivery', '/delivery/pickup', '/delivery/local', '/delivery/shipping'].includes(location.pathname) : location.pathname === item.path;
               return (
                 <s-button
                   key={item.path}
@@ -60,14 +58,14 @@ const StandaloneLayout = ({ onDisconnect, children }: StandaloneLayoutProps) => 
             >
             </s-button>
             <s-text type="strong">
-              My Shopify App
+              Delivery Scheduler
             </s-text>
 
             <s-popover id={MOBILE_NAV_POPOVER_ID} inlineSize="120px">
               <s-box padding="small-200">
                 <s-stack gap="small-200">
                   {NAV_ITEMS.map((item) => {
-                    const active = location.pathname === item.path;
+                    const active = item.path === '/delivery' ? ['/delivery', '/delivery/pickup', '/delivery/local', '/delivery/shipping'].includes(location.pathname) : location.pathname === item.path;
                     return (
                       <s-button
                         key={item.path}

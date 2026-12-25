@@ -3,9 +3,13 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { localDeliverySchema, toCodes } from '@/schemas/delivery';
 import type { LocalDeliveryForm } from '@/schemas/delivery';
+import BackLink from '@/components/delivery/BackLink';
 import LoadingScreen from '@/components/LoadingScreen';
+import SaveBar from '@/components/SaveBar';
+import useSaveBar from '@/hooks/useSaveBar';
 import ScheduleEditor from '@/components/delivery/ScheduleEditor';
 import { checkedOf, valueOf } from '@/components/delivery/fields';
+import TimeModeSelect from '@/components/delivery/TimeModeSelect';
 import { useApiGet } from '@/hooks/useApiGet';
 import { useApiSend } from '@/hooks/useApiSend';
 import useCanEdit from '@/hooks/useCanEdit';
@@ -27,14 +31,16 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
         defaultValues: toForm(initial.local_delivery),
     });
     const { errors, isDirty } = formState;
-    const [, datePicker, timePicker, codeText] = useWatch({
+    const [, datePicker, timePicker, codeText, timeMode] = useWatch({
         control,
-        name: ['enabled', 'datePicker', 'timePicker', 'postcodeText'],
+        name: ['enabled', 'datePicker', 'timePicker', 'postcodeText', 'timeMode'],
     });
     const disabled = !canEdit || isSaving;
 
-    const save = handleSubmit(async ({ postcodeText, ...values }) => {
-        try {
+    // Throws when nothing was saved, so the save bar stays open.
+    const save = async () => {
+        let saved = false;
+        await handleSubmit(async ({ postcodeText, ...values }) => {
             const result = await send<{ version: number; data: LocalDeliverySettings }>(
                 `${PATH}/local_delivery`,
                 'PUT',
@@ -42,12 +48,17 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
             );
             setVersion(result.version);
             reset(toForm(result.data));
+            saved = true;
             showToast('Saved');
-        } catch { /* shown in the banner */ }
-    });
+        })();
+        if (!saved) throw new Error('Not saved');
+    };
+    const bar = useSaveBar({ id: 'local-delivery-save-bar', dirty: isDirty, onSave: save, onDiscard: () => reset() });
 
     return (
         <s-page heading="Local delivery">
+            <SaveBar id="local-delivery-save-bar" onSave={() => void bar.save().catch(() => undefined)} onDiscard={() => void bar.discard()} />
+            <BackLink />
             {error && <s-banner tone="critical" heading="Not saved">{error}</s-banner>}
             {formState.isSubmitted && !formState.isValid && (
                 <s-banner tone="critical">Please fix the fields marked below.</s-banner>
@@ -72,10 +83,15 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
                             }} />
                     )} />
                     <Controller control={control} name="timePicker" render={({ field }) => (
-                        <s-checkbox label="Customers choose a time slot" checked={field.value}
+                        <s-checkbox label="Customers choose a time" checked={field.value}
                             disabled={disabled || !datePicker}
                             onChange={(e) => field.onChange(checkedOf(e))} />
                     )} />
+                    {timePicker && (
+                        <Controller control={control} name="timeMode" render={({ field }) => (
+                            <TimeModeSelect value={field.value} disabled={disabled} onChange={field.onChange} />
+                        )} />
+                    )}
                 </s-stack>
             </s-section>
 
@@ -91,17 +107,10 @@ const Form = ({ initial }: { initial: DeliverySettings }) => {
 
             <s-section heading="Schedule">
                 <Controller control={control} name="schedule" render={({ field }) => (
-                    <ScheduleEditor value={field.value as Schedule} showSlots={timePicker} disabled={disabled}
+                    <ScheduleEditor value={field.value as Schedule} showSlots={timePicker} timeMode={timeMode} disabled={disabled}
                         errors={errors.schedule} onChange={field.onChange} />
                 )} />
             </s-section>
-
-            {isDirty && <s-text color="subdued">You have unsaved changes.</s-text>}
-            <s-stack direction="inline">
-                <s-button variant="primary" loading={isSaving} disabled={disabled} onClick={() => void save()}>
-                    Save local delivery
-                </s-button>
-            </s-stack>
         </s-page>
     );
 };
@@ -112,6 +121,7 @@ const LocalDelivery = () => {
     if (error || !data) {
         return (
             <s-page heading="Local delivery">
+                <BackLink />
                 <s-banner tone="critical" heading="Could not load settings">
                     <s-paragraph>{error}</s-paragraph>
                     <s-button onClick={() => void reload()}>Try again</s-button>

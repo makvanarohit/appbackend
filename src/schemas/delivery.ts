@@ -6,9 +6,17 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24 hour time, li
 const wholeNumber = (min: number, max: number) =>
     z.number('Enter a number').int('Enter a whole number').min(min, `Minimum is ${min}`).max(max, `Maximum is ${max}`);
 
+const limit = z
+    .number('Enter a number')
+    .int('Enter a whole number')
+    .min(1, 'Minimum is 1')
+    .max(10000, 'Maximum is 10000')
+    .nullable();
 const daySlots = z
     .array(
-        z.tuple([time, time]).refine(([from, to]) => to > from, '"To" must be after "From"'),
+        z
+            .union([z.tuple([time, time]), z.tuple([time, time, limit])])
+            .refine(([from, to]) => to > from, '"To" must be after "From"'),
     )
     .max(24, 'Up to 24 slots a day')
     .refine((slots) => {
@@ -20,7 +28,9 @@ export const scheduleSchema = z.object({
     minNoticeDays: wholeNumber(0, 365),
     cutoffTime: time.nullable(),
     bookingWindowDays: wholeNumber(1, 365),
+    dailyOrderLimit: z.number('Enter a number').int('Enter a whole number').min(1, 'Minimum is 1').max(100000, 'Maximum is 100000').nullable(),
     weekdays: z.array(z.number()),
+    timeStepMinutes: wholeNumber(5, 240),
     timeSlots: z.record(z.string(), daySlots),
     blockedDates: z
         .array(
@@ -46,6 +56,7 @@ export const localDeliverySchema = z
         displayName: z.string().trim().min(1, 'Enter a name').max(60),
         datePicker: z.boolean(),
         timePicker: z.boolean(),
+        timeMode: z.enum(['slot', 'time']),
         schedule: scheduleSchema,
         postcodeText: z
             .string()
@@ -73,6 +84,7 @@ const switches = {
     displayName: z.string().trim().min(1, 'Enter a name').max(60),
     datePicker: z.boolean(),
     timePicker: z.boolean(),
+    timeMode: z.enum(['slot', 'time']),
 };
 
 export const pickupMethodSchema = z.object(switches);
@@ -134,5 +146,11 @@ export const generalSchema = z.object({
         helpText: text(200),
         requiredError: text(200).min(1, 'Enter a message'),
         outsideArea: text(200).min(1, 'Enter a message'),
+        pickupLocationLabel: text(60).min(1, 'Enter a label'),
+        chooseLocation: text(60).min(1, 'Enter a label'),
+        zipLabel: text(60).min(1, 'Enter a label'),
+        loading: text(60).min(1, 'Enter a text'),
+        noDates: text(200).min(1, 'Enter a message'),
+        loadError: text(200).min(1, 'Enter a message'),
     }),
 });
